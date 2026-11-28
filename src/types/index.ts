@@ -194,12 +194,45 @@ export interface DashboardStats {
   // Trend & recent activity
   monthlyTrend?: MonthlyTrendPoint[];
   recentBookings?: RecentBooking[];
+  // Money summary (excludes canceled bookings) and the rows behind every figure
+  finance?: DashboardFinance;
+  breakdowns?: DashboardBreakdowns;
 }
+
+export interface DashboardFinance {
+  revenue: number; // sum of final prices
+  received: number; // booking + advance + balance payments
+  pending: number;
+  security: number; // refundable deposits (not part of received)
+  expense: number; // operational expense
+  bookingAmount: number;
+  advance: number;
+  balance: number;
+  transport: number;
+  dryCleaning: number;
+  repair: number;
+  extra: number;
+}
+
+export interface MoneyBreakdownRow {
+  _id: string;
+  bookingId: string;
+  customer: string;
+  mobile: string;
+  date: string;
+  dress: string;
+  amount: number;
+  detail: string;
+  label?: string;
+}
+
+export type DashboardBreakdowns = Record<'revenue' | 'received' | 'pending' | 'security' | 'expense', MoneyBreakdownRow[]>;
 
 export interface MonthlyTrendPoint {
   month: string;
   revenue: number;
-  profit: number;
+  received: number;
+  expense: number;
   bookings: number;
 }
 
@@ -290,6 +323,8 @@ export type VisitorActivityFilter =
   | 'last_15_days'
   | 'not_visited_30';
 
+export type VisitorTypeFilter = 'all' | 'new' | 'existing';
+
 export interface VisitorProfileRecord {
   visitorId: string;
   name: string;
@@ -297,6 +332,9 @@ export interface VisitorProfileRecord {
   city: string;
   createdAt: string;
   lastSeen?: string | null;
+  visitorType?: Exclude<VisitorTypeFilter, 'all'>;
+  interestOverride?: string;
+  whatsappMessageCount?: number;
 }
 
 export interface VisitorProfilesResponse {
@@ -317,6 +355,18 @@ export interface VisitorActivityDress {
   detailUrl: string;
 }
 
+export interface VisitorInterestStat {
+  name: string;
+  views: number;
+}
+
+export interface VisitorInterestHistoryEntry {
+  interest: string;
+  kind: 'category' | 'occasion' | 'manual';
+  createdAt: string;
+  views?: number;
+}
+
 export interface VisitorActivityCategory {
   slug: string;
   name: string;
@@ -334,12 +384,20 @@ export interface VisitorActivitySearch {
 export type VisitorActivityRange = 'all' | 'today' | 'yesterday' | '7d' | '15d' | '30d' | 'custom';
 
 export interface VisitorActivityTimelineItem {
-  type: 'product_view' | 'product_click' | 'category_click' | 'search';
+  type: 'product_view' | 'product_click' | 'category_click' | 'search' | 'session_start';
   label: string;
   detail: string | null;
   productId: string | null;
   detailUrl: string | null;
   createdAt: string;
+  sessionId: string | null;
+}
+
+export interface VisitorActivitySession {
+  sessionId: string;
+  openedAt: string;
+  activityCount: number;
+  activities: VisitorActivityTimelineItem[];
 }
 
 export interface VisitorProfileDetail {
@@ -352,14 +410,42 @@ export interface VisitorProfileDetail {
     totalCategoryClicks: number;
     totalEvents: number;
     activeDays: number;
+    totalSessions: number;
     firstSeen: string | null;
     lastSeen: string | null;
   };
   range: VisitorActivityRange;
   dresses: VisitorActivityDress[];
   categories: VisitorActivityCategory[];
+  productCategories: VisitorInterestStat[];
+  occasions: VisitorInterestStat[];
+  interestHistory: VisitorInterestHistoryEntry[];
   searches: VisitorActivitySearch[];
   timeline: VisitorActivityTimelineItem[];
+  sessions: VisitorActivitySession[];
+}
+
+export interface HighlyInterestedVisitor extends VisitorProfileRecord {
+  uniqueDresses: number;
+  totalViews: number;
+  totalProductClicks: number;
+  totalSearches: number;
+  sessionCount: number;
+  inferredInterest: string;
+  topProducts: Array<{ productId: string; name: string; views: number }>;
+  categories: VisitorInterestStat[];
+  occasions: VisitorInterestStat[];
+  searches: Array<{ keyword: string; count: number }>;
+}
+
+export type HighlyInterestedPeriod = 'today' | 'yesterday' | 'last_3_days' | 'last_7_days' | 'last_1_month';
+export type HighlyInterestedSort = 'recent' | 'oldest' | 'top' | 'message_1' | 'message_2';
+
+export interface HighlyInterestedVisitorsResponse {
+  visitors: HighlyInterestedVisitor[];
+  total: number;
+  totalPages: number;
+  currentPage: number;
 }
 
 export interface ProductActivityStat {

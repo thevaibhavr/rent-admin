@@ -21,7 +21,10 @@ Active admin dashboard for Rent The Moment (replaces the deprecated `rent-moment
 
 ## Structure (`src/`)
 
-- `app/` — flat App Router routes, one `'use client'` `page.tsx` per feature: dashboard (`/`), `login`, `users`, `customers`, `merchants`, `products`, `categories`, `orders`, `highlighted`, `bookings` (+ `bookings/add`, `bookings/view`), and beauty vertical: `beauty`, `beauty-categories`, `beauty-products`.
+- `app/` — flat App Router routes, one `'use client'` `page.tsx` per feature: dashboard (`/`), `login`, `users`, `customers`, `merchants`, `products`, `categories`, `orders`, `highlighted`, `bookings` (+ `bookings/add`, `bookings/view`), visitor profiles (`/visitor-profiles`, `/visitor-profiles/[visitorId]`), the high-intent lead list (`/highly-interested`), and beauty vertical: `beauty`, `beauty-categories`, `beauty-products`.
+- `/highly-interested` filters all-time 7+ distinct-dress visitors by latest dress activity (IST date ranges), sorts by recency/interest, and can filter by message-button click counts. The tracked count records opening the prefilled WhatsApp link, not proof the message was sent.
+- `/visitor-profiles` supports New/Existing filters alongside activity filters. Existing means a stored analytics event occurred on an IST calendar date after profile registration; missing historical events cannot be reconstructed.
+- `/highlighted` supports drag-and-drop ordering; highlighted products are manually pinned ahead of personalized products in the storefront's Trending Outfits list.
 - `components/` — `Layout.tsx`, `ClothsLayout.tsx`, `BeautyLayout.tsx` (sidebar shells per vertical), `ProtectedRoute.tsx` (client-side auth gate — wrap every authed page), `BookingForm`, `BookingsCalendar`, `HighlightedProducts`, `ImageUpload`, `MultiImageUpload`.
 - `contexts/AuthContext.tsx` — auth provider + `useAuth`.
 - `services/api.ts` — single axios `ApiService` class (singleton `apiService`, ~90 methods across auth, products, categories, orders, users, merchants, customers, bookings, highlighted, supercategories, beauty/routine/winter/summer/cloth/woman-care categories).

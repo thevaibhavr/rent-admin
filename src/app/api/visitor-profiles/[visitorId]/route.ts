@@ -1,7 +1,9 @@
 import { NextRequest } from 'next/server';
 import { connectDB } from '@/lib/db';
 import VisitorProfile from '@/lib/models/VisitorProfile';
-import AnalyticsEvent from '@/lib/models/AnalyticsEvent';
+import AnalyticsEvent, { type IAnalyticsEvent } from '@/lib/models/AnalyticsEvent';
+import Category from '@/lib/models/Category';
+import Occasion from '@/lib/models/Occasion';
 import Product from '@/lib/models/Product';
 import { requireAdmin } from '@/lib/auth';
 import { fail, ok, serverError } from '@/lib/apiResponse';
@@ -129,6 +131,8 @@ interface DressStat {
   name: string;
   views: number;
   clicks: number;
+  uncategorizedViews: number;
+  unoccasionedViews: number;
   lastViewedAt: Date | null;
   lastClickedAt: Date | null;
 }
@@ -146,6 +150,61 @@ interface SearchStat {
   noResults: number;
   lastSearchedAt: Date | null;
 }
+
+const toTimelineItem = (
+  event: Pick<IAnalyticsEvent, 'type' | 'productId' | 'productName' | 'productCategoryNames' | 'productOccasionNames' | 'categorySlug' | 'categoryName' | 'keyword' | 'resultCount' | 'sessionId'>,
+  at: Date,
+) => {
+  const createdAt = at.toISOString();
+  if (event.type === 'product_view' || event.type === 'product_click') {
+    const productId = event.productId ? String(event.productId) : null;
+    const name = event.productName || 'a dress';
+    const interestDetails = [
+      ...(event.productCategoryNames ?? []).map((category) => `Category: ${category}`),
+      ...(event.productOccasionNames ?? []).map((occasion) => `Function: ${occasion}`),
+    ];
+    return {
+      type: event.type,
+      label: event.type === 'product_view' ? `Viewed "${name}"` : `Opened "${name}"`,
+      detail: interestDetails.length ? interestDetails.join(' • ') : null,
+      productId,
+      detailUrl: productId ? `${STOREFRONT_BASE_URL}/product/${encodeURIComponent(productId)}` : null,
+      createdAt,
+      sessionId: event.sessionId ?? null,
+    };
+  }
+  if (event.type === 'category_click') {
+    return {
+      type: event.type,
+      label: `Browsed "${event.categoryName || event.categorySlug || 'a category'}"`,
+      detail: null,
+      productId: null,
+      detailUrl: null,
+      createdAt,
+      sessionId: event.sessionId ?? null,
+    };
+  }
+  if (event.type === 'search') {
+    return {
+      type: event.type,
+      label: `Searched "${event.keyword || ''}"`,
+      detail: event.resultCount === 0 ? 'No results found' : null,
+      productId: null,
+      detailUrl: null,
+      createdAt,
+      sessionId: event.sessionId ?? null,
+    };
+  }
+  return {
+    type: 'session_start' as const,
+    label: 'Opened the app',
+    detail: null,
+    productId: null,
+    detailUrl: null,
+    createdAt,
+    sessionId: event.sessionId ?? null,
+  };
+};
 
 export async function GET(request: NextRequest, { params }: RouteContext) {
   const auth = await requireAdmin(request);
@@ -186,20 +245,67 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
   try {
     await connectDB();
     const profile = await VisitorProfile.findOne({ visitorId })
-      .select('visitorId name mobile city createdAt')
+      .select('visitorId name mobile city createdAt interestOverride interestHistory whatsappMessageCount')
       .lean();
     if (!profile) return fail('Visitor profile not found', 404);
 
     const events = await AnalyticsEvent.find({ visitorId })
-      .select('type productId productName categorySlug categoryName keyword resultCount createdAt')
+      .select('type visitorId sessionId productId productName productCategoryNames productOccasionNames categorySlug categoryName keyword resultCount createdAt')
       .sort({ createdAt: -1 })
       .limit(10000)
       .lean();
 
+    const interestHistory = new Map<string, { interest: string; kind: 'category' | 'occasion'; createdAt: string; views: number }>();
+    const allTimeViewedProducts = new Map<string, {
+      views: number;
+      lastViewedAt: Date;
+      uncategorizedViews: number;
+      unoccasionedViews: number;
+    }>();
+    const addInterestHistory = (name: string, kind: 'category' | 'occasion', at: Date, count = 1) => {
+      const key = `${kind}:${toDayKey(at)}:${name}`;
+      const history = interestHistory.get(key) ?? {
+        interest: name,
+        kind,
+        createdAt: at.toISOString(),
+        views: 0,
+      };
+      history.views += count;
+      interestHistory.set(key, history);
+    };
+    for (const event of events) {
+      if (event.type !== 'product_view' || !event.productId) continue;
+      const at = event.createdAt instanceof Date ? event.createdAt : new Date(event.createdAt);
+      if (Number.isNaN(at.getTime())) continue;
+
+      const product = allTimeViewedProducts.get(event.productId) ?? {
+        views: 0,
+        lastViewedAt: at,
+        uncategorizedViews: 0,
+        unoccasionedViews: 0,
+      };
+      product.views += 1;
+      if (at > product.lastViewedAt) product.lastViewedAt = at;
+      const eventCategories = event.productCategoryNames ?? [];
+      const eventOccasions = event.productOccasionNames ?? [];
+      if (eventCategories.length === 0) product.uncategorizedViews += 1;
+      if (eventOccasions.length === 0) product.unoccasionedViews += 1;
+      for (const name of eventCategories) {
+        addInterestHistory(name, 'category', at);
+      }
+      for (const name of eventOccasions) {
+        addInterestHistory(name, 'occasion', at);
+      }
+      allTimeViewedProducts.set(event.productId, product);
+    }
+
     const dresses = new Map<string, DressStat>();
     const categories = new Map<string, CategoryStat>();
     const searches = new Map<string, SearchStat>();
+    const productCategories = new Map<string, { name: string; views: number }>();
+    const occasions = new Map<string, { name: string; views: number }>();
     const activeDayKeys = new Set<string>();
+    const sessions = new Map<string, { sessionId: string; openedAt: Date; activities: ReturnType<typeof toTimelineItem>[] }>();
 
     let totalViews = 0;
     let totalProductClicks = 0;
@@ -222,6 +328,20 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
       if (validAt && !inRange(at)) continue;
       totalEventsInRange += 1;
 
+      if (event.sessionId) {
+        const session = sessions.get(event.sessionId) ?? {
+          sessionId: event.sessionId,
+          openedAt: at,
+          activities: [],
+        };
+        if (event.type === 'session_start') {
+          session.openedAt = at;
+        } else {
+          session.activities.push(toTimelineItem(event, at));
+        }
+        sessions.set(event.sessionId, session);
+      }
+
       if (event.type === 'product_view' || event.type === 'product_click') {
         const productId = event.productId ? String(event.productId) : '';
         if (!productId) continue;
@@ -231,6 +351,8 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
           name: event.productName || 'Untitled',
           views: 0,
           clicks: 0,
+          uncategorizedViews: 0,
+          unoccasionedViews: 0,
           lastViewedAt: null,
           lastClickedAt: null,
         };
@@ -240,6 +362,20 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
           current.views += 1;
           totalViews += 1;
           if (validAt && (!current.lastViewedAt || at > current.lastViewedAt)) current.lastViewedAt = at;
+          const eventCategories = event.productCategoryNames ?? [];
+          const eventOccasions = event.productOccasionNames ?? [];
+          if (eventCategories.length === 0) current.uncategorizedViews += 1;
+          if (eventOccasions.length === 0) current.unoccasionedViews += 1;
+          for (const name of eventCategories) {
+            const stat = productCategories.get(name) ?? { name, views: 0 };
+            stat.views += 1;
+            productCategories.set(name, stat);
+          }
+          for (const name of eventOccasions) {
+            const stat = occasions.get(name) ?? { name, views: 0 };
+            stat.views += 1;
+            occasions.set(name, stat);
+          }
         } else {
           current.clicks += 1;
           totalProductClicks += 1;
@@ -286,45 +422,85 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
       }))
       .filter(({ at }) => !Number.isNaN(at.getTime()) && inRange(at))
       .slice(0, TIMELINE_LIMIT)
-      .map(({ event, at }) => {
-        const createdAt = at.toISOString();
-        if (event.type === 'product_view' || event.type === 'product_click') {
-          const productId = event.productId ? String(event.productId) : null;
-          const name = event.productName || 'a dress';
-          return {
-            type: event.type,
-            label: event.type === 'product_view' ? `Viewed "${name}"` : `Opened "${name}"`,
-            detail: null as string | null,
-            productId,
-            detailUrl: productId ? `${STOREFRONT_BASE_URL}/product/${encodeURIComponent(productId)}` : null,
-            createdAt,
-          };
-        }
-        if (event.type === 'category_click') {
-          return {
-            type: event.type,
-            label: `Browsed "${event.categoryName || event.categorySlug || 'a category'}"`,
-            detail: null as string | null,
-            productId: null,
-            detailUrl: null,
-            createdAt,
-          };
-        }
-        return {
-          type: event.type,
-          label: `Searched "${event.keyword || ''}"`,
-          detail: event.resultCount === 0 ? 'No results found' : null,
-          productId: null,
-          detailUrl: null,
-          createdAt,
-        };
-      });
+      .map(({ event, at }) => toTimelineItem(event, at));
 
-    const dressProductIds = [...dresses.keys()].filter((id) => OBJECT_ID_REGEX.test(id));
+    const dressProductIds = [...new Set([...dresses.keys(), ...allTimeViewedProducts.keys()])]
+      .filter((id) => OBJECT_ID_REGEX.test(id));
     const productDocs = dressProductIds.length
-      ? await Product.find({ _id: { $in: dressProductIds } }).select('name images').lean()
+      ? await Product.find({ _id: { $in: dressProductIds } }).select('name images categories category occasions').lean()
       : [];
     const productById = new Map(productDocs.map((product) => [String(product._id), product]));
+    const categoryIds = [...new Set(productDocs.flatMap((product) => [
+      ...(product.categories ?? []).map(String),
+      ...(product.category ? [String(product.category)] : []),
+    ]))];
+    const occasionIds = [...new Set(productDocs.flatMap((product) => (product.occasions ?? []).map(String)))];
+    const [categoryDocs, occasionDocs] = await Promise.all([
+      categoryIds.length ? Category.find({ _id: { $in: categoryIds } }).select('name').lean() : [],
+      occasionIds.length ? Occasion.find({ _id: { $in: occasionIds } }).select('name').lean() : [],
+    ]);
+    const categoryNameById = new Map(categoryDocs.map((category) => [String(category._id), category.name]));
+    const occasionNameById = new Map(occasionDocs.map((occasion) => [String(occasion._id), occasion.name]));
+
+    for (const [productId, viewed] of allTimeViewedProducts) {
+      const product = productById.get(productId);
+      if (!product) continue;
+      if (viewed.uncategorizedViews > 0) {
+        const names = [...new Set([
+          ...(product.categories ?? []).map((id) => categoryNameById.get(String(id)) ?? ''),
+          ...(product.category ? [categoryNameById.get(String(product.category)) ?? ''] : []),
+        ].filter(Boolean))];
+        for (const name of names) {
+          addInterestHistory(name, 'category', viewed.lastViewedAt, viewed.uncategorizedViews);
+        }
+      }
+      if (viewed.unoccasionedViews > 0) {
+        const names = [...new Set((product.occasions ?? [])
+          .map((id) => occasionNameById.get(String(id)) ?? '')
+          .filter(Boolean))];
+        for (const name of names) {
+          addInterestHistory(name, 'occasion', viewed.lastViewedAt, viewed.unoccasionedViews);
+        }
+      }
+    }
+
+    for (const dress of dresses.values()) {
+      if (dress.views === 0 || (dress.uncategorizedViews === 0 && dress.unoccasionedViews === 0)) continue;
+      const product = productById.get(dress.productId);
+      if (!product) continue;
+
+      if (dress.uncategorizedViews > 0) {
+        const names = [...new Set([
+          ...(product.categories ?? []).map((id) => categoryNameById.get(String(id)) ?? ''),
+          ...(product.category ? [categoryNameById.get(String(product.category)) ?? ''] : []),
+        ].filter(Boolean))];
+        for (const name of names) {
+          const stat = productCategories.get(name) ?? { name, views: 0 };
+          stat.views += dress.uncategorizedViews;
+          productCategories.set(name, stat);
+        }
+      }
+      if (dress.unoccasionedViews > 0) {
+        const names = [...new Set((product.occasions ?? [])
+          .map((id) => occasionNameById.get(String(id)) ?? '')
+          .filter(Boolean))];
+        for (const name of names) {
+          const stat = occasions.get(name) ?? { name, views: 0 };
+          stat.views += dress.unoccasionedViews;
+          occasions.set(name, stat);
+        }
+      }
+    }
+
+    const sessionList = [...sessions.values()]
+      .sort((left, right) => right.openedAt.getTime() - left.openedAt.getTime())
+      .slice(0, 100)
+      .map((session) => ({
+        sessionId: session.sessionId,
+        openedAt: session.openedAt.toISOString(),
+        activityCount: session.activities.length,
+        activities: session.activities.sort((left, right) => right.createdAt.localeCompare(left.createdAt)),
+      }));
 
     const dressList = [...dresses.values()]
       .sort((left, right) => right.views - left.views || right.clicks - left.clicks || left.name.localeCompare(right.name))
@@ -352,6 +528,20 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
         clicks: category.clicks,
         lastClickedAt: category.lastClickedAt ? category.lastClickedAt.toISOString() : null,
       }));
+    const productCategoryList = [...productCategories.values()]
+      .sort((left, right) => right.views - left.views || left.name.localeCompare(right.name))
+      .slice(0, 50);
+    const occasionList = [...occasions.values()]
+      .sort((left, right) => right.views - left.views || left.name.localeCompare(right.name))
+      .slice(0, 50);
+    const manualInterestHistory = (profile.interestHistory ?? []).map((entry) => ({
+      interest: entry.interest,
+      kind: 'manual' as const,
+      createdAt: new Date(entry.createdAt).toISOString(),
+    }));
+    const interestHistoryList = [...interestHistory.values(), ...manualInterestHistory]
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+      .slice(0, 200);
 
     const searchList = [...searches.values()]
       .sort((left, right) => right.count - left.count || left.keyword.localeCompare(right.keyword))
@@ -372,6 +562,8 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
         mobile: profile.mobile,
         city: profile.city,
         createdAt: profile.createdAt,
+        interestOverride: profile.interestOverride ?? '',
+        whatsappMessageCount: profile.whatsappMessageCount ?? 0,
       },
       summary: {
         totalViews,
@@ -381,14 +573,19 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
         totalCategoryClicks,
         totalEvents: totalEventsInRange,
         activeDays: activeDayKeys.size,
+        totalSessions: sessions.size,
         firstSeen: firstSeen ? firstSeen.toISOString() : null,
         lastSeen: lastSeen ? lastSeen.toISOString() : null,
       },
       range: rangeKey,
       dresses: dressList,
       categories: categoryList,
+      productCategories: productCategoryList,
+      occasions: occasionList,
+      interestHistory: interestHistoryList,
       searches: searchList,
       timeline,
+      sessions: sessionList,
     });
   } catch (error) {
     return serverError(error, 'Server error while fetching visitor activity');

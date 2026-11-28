@@ -18,6 +18,7 @@ import {
   MapPinIcon,
   UserGroupIcon,
   SparklesIcon,
+  HomeIcon,
 } from '@heroicons/react/24/outline';
 import ProtectedRoute from '@/components/ProtectedRoute';
 import WhatsAppIcon from '@/components/WhatsAppIcon';
@@ -39,6 +40,7 @@ const TIMELINE_ICON: Record<VisitorActivityTimelineItem['type'], typeof EyeIcon>
   product_click: CursorArrowRaysIcon,
   category_click: TagIcon,
   search: MagnifyingGlassIcon,
+  session_start: HomeIcon,
 };
 
 const toInputDate = (date: Date) => {
@@ -174,10 +176,11 @@ function VisitorProfileDetailPage() {
     );
   }
 
-  const { profile, summary, dresses, categories, searches, timeline } = detail;
+  const { profile, summary, dresses, categories, searches, timeline, sessions } = detail;
   const whatsappNumber = `91${digitsOnly(profile.mobile)}`;
 
-  const interestedCategories = categories.slice(0, 8);
+  const interestedCategories = detail.productCategories.slice(0, 8);
+  const interestedOccasions = detail.occasions.slice(0, 8);
   const searchIntent = searches.slice(0, 8);
   const topPicks = dresses.filter((dress) => dress.views > 0).slice(0, 3);
 
@@ -186,6 +189,7 @@ function VisitorProfileDetailPage() {
     { label: 'Total views', value: num(summary.totalViews), icon: ChartBarIcon },
     { label: 'Searches', value: num(summary.totalSearches), icon: MagnifyingGlassIcon },
     { label: 'Category clicks', value: num(summary.totalCategoryClicks), icon: TagIcon },
+    { label: 'App opens', value: num(summary.totalSessions), icon: HomeIcon },
   ];
 
   return (
@@ -324,6 +328,74 @@ function VisitorProfileDetailPage() {
         ))}
       </section>
 
+      {/* App sessions */}
+      <section className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm">
+        <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <HomeIcon className="h-5 w-5 text-[#b87570]" />
+              <h2 className="text-lg font-semibold text-gray-900">App opens and session history</h2>
+            </div>
+            <p className="mt-1 text-sm text-gray-500">Each open expands to show what the visitor viewed, searched, or browsed.</p>
+          </div>
+          <span className="rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-600">
+            {num(summary.totalSessions)} opens
+          </span>
+        </div>
+        {sessions.length === 0 ? (
+          <div className="px-6 py-10 text-center text-sm text-gray-500">
+            No session history in this period. New opens will be tracked from now on.
+          </div>
+        ) : (
+          <div className="divide-y divide-gray-100">
+            {sessions.map((session) => (
+              <details key={session.sessionId} className="group">
+                <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 px-6 py-4 hover:bg-gray-50">
+                  <span className="flex items-center gap-2 font-medium text-gray-900">
+                    <CalendarDaysIcon className="h-4 w-4 text-[#b87570]" />
+                    App opened {formatDateTime(session.openedAt)}
+                  </span>
+                  <span className="text-sm text-gray-500">
+                    {num(session.activityCount)} activities · click to view
+                  </span>
+                </summary>
+                {session.activities.length === 0 ? (
+                  <p className="px-6 pb-4 text-sm text-gray-500">No tracked activity in this session.</p>
+                ) : (
+                  <ul className="divide-y divide-gray-50 bg-gray-50/60">
+                    {session.activities.map((item, index) => {
+                      const Icon = TIMELINE_ICON[item.type];
+                      return (
+                        <li key={`${item.createdAt}-${index}`} className="flex items-center gap-3 px-6 py-3 pl-10">
+                          <Icon className="h-4 w-4 shrink-0 text-[#b87570]" />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium text-gray-800">{item.label}</p>
+                            {item.detail && <p className="truncate text-xs text-gray-500">{item.detail}</p>}
+                          </div>
+                          <span className="shrink-0 text-xs text-gray-500">{formatDateTime(item.createdAt)}</span>
+                          {item.detailUrl && (
+                            <a
+                              href={item.detailUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label="Open on storefront"
+                              title="Open on storefront"
+                              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gray-400 hover:bg-white hover:text-[#b87570]"
+                            >
+                              <ArrowTopRightOnSquareIcon className="h-4 w-4" />
+                            </a>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </details>
+            ))}
+          </div>
+        )}
+      </section>
+
       {/* Recent activity timeline */}
       <section className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm">
         <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
@@ -384,7 +456,7 @@ function VisitorProfileDetailPage() {
         </div>
         <p className="mt-1 text-sm text-gray-500">Derived from their views, category clicks and searches.</p>
 
-        <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-4">
           <div>
             <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-500">Interested categories</h3>
             {interestedCategories.length === 0 ? (
@@ -393,11 +465,30 @@ function VisitorProfileDetailPage() {
               <div className="mt-2 flex flex-wrap gap-2">
                 {interestedCategories.map((category) => (
                   <span
-                    key={category.slug}
+                    key={category.name}
                     className="inline-flex items-center gap-1.5 rounded-full bg-[#f7ede8] px-3 py-1 text-sm font-medium text-[#633b3b]"
                   >
                     {category.name}
-                    <span className="text-[#b87570]">×{num(category.clicks)}</span>
+                    <span className="text-[#b87570]">×{num(category.views)}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-500">Functions / occasions</h3>
+            {interestedOccasions.length === 0 ? (
+              <p className="mt-2 text-sm text-gray-400">No function preference detected yet.</p>
+            ) : (
+              <div className="mt-2 flex flex-wrap gap-2">
+                {interestedOccasions.map((occasion) => (
+                  <span
+                    key={occasion.name}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-purple-50 px-3 py-1 text-sm font-medium text-purple-800"
+                  >
+                    {occasion.name}
+                    <span className="text-purple-500">×{num(occasion.views)}</span>
                   </span>
                 ))}
               </div>
@@ -444,6 +535,29 @@ function VisitorProfileDetailPage() {
               </ul>
             )}
           </div>
+        </div>
+
+        <div className="mt-6 border-t border-gray-100 pt-4">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-500">Interest history</h3>
+          {detail.interestHistory.length === 0 ? (
+            <p className="mt-2 text-sm text-gray-400">Interest history will appear as this visitor views categorized dresses.</p>
+          ) : (
+            <ul className="mt-2 grid gap-2 sm:grid-cols-2">
+              {detail.interestHistory.map((entry, index) => (
+                <li key={`${entry.kind}-${entry.interest}-${entry.createdAt}-${index}`} className="flex items-center justify-between gap-3 rounded-xl bg-gray-50 px-3 py-2">
+                  <span className="min-w-0 truncate text-sm font-medium text-gray-800">
+                    {entry.interest}
+                    <span className="ml-2 text-xs font-normal text-gray-500">
+                      {entry.kind === 'manual' ? 'manual' : entry.kind}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-xs text-gray-500">
+                    {entry.views ? `${num(entry.views)} views · ` : ''}{formatDateTime(entry.createdAt)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </section>
 

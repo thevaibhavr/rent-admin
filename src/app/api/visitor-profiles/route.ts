@@ -25,6 +25,7 @@ const ACTIVITY_FILTERS = new Set([
   'last_15_days',
   'not_visited_30',
 ]);
+const VISITOR_TYPES = new Set(['all', 'new', 'existing']);
 
 export async function GET(request: NextRequest) {
   const auth = await requireAdmin(request);
@@ -47,6 +48,8 @@ export async function GET(request: NextRequest) {
 
   const requestedFilter = (params.get('filter') || 'all').trim();
   const activityFilter = ACTIVITY_FILTERS.has(requestedFilter) ? requestedFilter : 'all';
+  const requestedVisitorType = (params.get('visitorType') || 'all').trim();
+  if (!VISITOR_TYPES.has(requestedVisitorType)) return fail('Invalid visitor type filter', 400);
 
   let activityMatch: Record<string, unknown> | null = null;
   const now = Date.now();
@@ -75,10 +78,40 @@ export async function GET(request: NextRequest) {
       {
         $lookup: {
           from: AnalyticsEvent.collection.name,
-          let: { vid: '$visitorId' },
+          let: { vid: '$visitorId', registeredAt: '$createdAt' },
           pipeline: [
             { $match: { $expr: { $eq: ['$visitorId', '$$vid'] } } },
-            { $group: { _id: null, lastSeen: { $max: '$createdAt' } } },
+            {
+              $group: {
+                _id: null,
+                lastSeen: { $max: '$createdAt' },
+                openedAfterRegistrationDay: {
+                  $max: {
+                    $cond: [
+                      {
+                        $gte: [
+                          '$createdAt',
+                          {
+                            $add: [
+                              {
+                                $dateTrunc: {
+                                  date: '$$registeredAt',
+                                  unit: 'day',
+                                  timezone: 'Asia/Kolkata',
+                                },
+                              },
+                              DAY_MS,
+                            ],
+                          },
+                        ],
+                      },
+                      1,
+                      0,
+                    ],
+                  },
+                },
+              },
+            },
           ],
           as: 'activity',
         },
@@ -86,11 +119,21 @@ export async function GET(request: NextRequest) {
       {
         $addFields: {
           lastSeen: { $ifNull: [{ $arrayElemAt: ['$activity.lastSeen', 0] }, null] },
+          visitorType: {
+            $cond: [
+              { $eq: [{ $ifNull: [{ $arrayElemAt: ['$activity.openedAfterRegistrationDay', 0] }, 0] }, 1] },
+              'existing',
+              'new',
+            ],
+          },
         },
       },
     ];
 
     if (activityMatch) basePipeline.push({ $match: activityMatch } as PipelineStage);
+    if (requestedVisitorType !== 'all') {
+      basePipeline.push({ $match: { visitorType: requestedVisitorType } } as PipelineStage);
+    }
 
     const countResult = await VisitorProfile.aggregate([
       ...basePipeline,
@@ -114,6 +157,7 @@ export async function GET(request: NextRequest) {
           city: 1,
           createdAt: 1,
           lastSeen: 1,
+          visitorType: 1,
         },
       },
     ]);

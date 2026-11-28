@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextRequest, NextResponse } from 'next/server';
 import { connectDB } from '@/lib/db';
-import Booking from '@/lib/models/Booking';
+import Booking, { recalculateBooking } from '@/lib/models/Booking';
 // Product must be imported so mongoose registers the schema used by populate('items.dressId') / populate('dressId')
 import '@/lib/models/Product';
 import { uploadImage } from '@/lib/cloudinary';
@@ -107,60 +107,13 @@ export async function PUT(request: NextRequest, context: RouteContext) {
       .populate('dressId'); // Legacy support
     if (!booking) return fail('Booking not found', 404);
 
-    // Manually recalculate totals since pre-save hook doesn't run on findByIdAndUpdate
-    if (booking.items && booking.items.length > 0) {
-      // Recalculate item-level totals first
-      booking.items.forEach((item) => {
-        // Recalculate total paid for each item
-        item.totalPaid = (item.bookingAmount || 0) + (item.advance || 0) + (item.finalPayment || 0);
+    // findByIdAndUpdate skips the pre-save hook, so recompute every derived total here
+    // (same function the hook uses: totalPaid, pending, profit, summaries).
+    recalculateBooking(booking);
 
-        // Recalculate total cost for each item (including additional costs)
-        const itemAdditionalCosts = item.additionalCosts?.reduce((sum, cost) => sum + (cost.amount || 0), 0) || 0;
-        item.totalCost = (item.transportCost || 0) + (item.dryCleaningCost || 0) + (item.repairCost || 0) + itemAdditionalCosts;
-
-        // Recalculate profit for each item
-        item.profit = item.totalPaid - item.totalCost;
-      });
-
-      // Recalculate booking-level totals
-      booking.totalPrice = booking.items.reduce((sum, item) => sum + (item.priceAfterBargain || 0), 0);
-      booking.totalBookingAmount = booking.items.reduce((sum, item) => sum + (item.bookingAmount || 0), 0);
-      booking.totalAdvance = booking.items.reduce((sum, item) => sum + (item.advance || 0), 0);
-      booking.totalFinalPayment = booking.items.reduce((sum, item) => sum + (item.finalPayment || 0), 0);
-      booking.totalPaid = booking.items.reduce((sum, item) => sum + (item.totalPaid || 0), 0);
-      booking.totalPending = booking.items.reduce((sum, item) => sum + (item.pending || 0), 0);
-      booking.totalSecurity = booking.items.reduce((sum, item) => sum + (item.securityAmount || 0), 0);
-
-      // Recalculate operational costs
-      booking.totalTransportCost = booking.items.reduce((sum, item) => sum + (item.transportCost || 0), 0);
-      booking.totalDryCleaningCost = booking.items.reduce((sum, item) => sum + (item.dryCleaningCost || 0), 0);
-      booking.totalRepairCost = booking.items.reduce((sum, item) => sum + (item.repairCost || 0), 0);
-      const totalAdditionalCosts = booking.items.reduce((sum, item) => {
-        return sum + (item.additionalCosts?.reduce((costSum, cost) => costSum + (cost.amount || 0), 0) || 0);
-      }, 0);
-      booking.totalOperationalCost = booking.totalTransportCost + booking.totalDryCleaningCost + booking.totalRepairCost + totalAdditionalCosts;
-
-      // Recalculate profits
-      booking.grossProfit = booking.totalPaid - booking.totalPrice;
-      booking.netProfit = booking.grossProfit - booking.totalOperationalCost;
-
-      // For completed bookings, totalPaid should already be set from the payload
-      // If not set, calculate it from totalAdvance
-      if (booking.status === 'completed' && !booking.totalPaid) {
-        booking.totalPaid = booking.totalAdvance;
-      }
-    } else if (booking.priceAfterBargain) {
-      // Legacy single-item support
-      booking.totalPrice = booking.priceAfterBargain || 0;
-      booking.totalAdvance = booking.advance || 0;
-      booking.totalPending = booking.pending || 0;
-      booking.totalSecurity = booking.securityAmount || 0;
-
-      // For completed bookings, totalPaid should already be set from the payload
-      // If not set, calculate it from totalAdvance
-      if (booking.status === 'completed' && !booking.totalPaid) {
-        booking.totalPaid = booking.totalAdvance;
-      }
+    // Completed bookings keep their paid total (fall back to the advance when none is set)
+    if (booking.status === 'completed' && !booking.totalPaid) {
+      booking.totalPaid = booking.totalAdvance;
     }
 
     // Save the booking to trigger any additional hooks and persist the recalculated totals

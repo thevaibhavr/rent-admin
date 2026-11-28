@@ -5,6 +5,9 @@ export interface IVisitorProfile extends Document {
   name: string;
   mobile: string;
   city: string;
+  interestOverride?: string;
+  interestHistory: Array<{ interest: string; createdAt: Date }>;
+  whatsappMessageCount: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -14,6 +17,12 @@ const visitorProfileSchema = new Schema<IVisitorProfile>({
   name: { type: String, required: true, trim: true, maxlength: 80 },
   mobile: { type: String, required: true, trim: true, maxlength: 16 },
   city: { type: String, required: true, trim: true, maxlength: 100 },
+  interestOverride: { type: String, trim: true, maxlength: 100, default: '' },
+  interestHistory: {
+    type: [{ interest: { type: String, required: true, maxlength: 100 }, createdAt: { type: Date, required: true } }],
+    default: [],
+  },
+  whatsappMessageCount: { type: Number, min: 0, default: 0 },
 }, {
   timestamps: true,
   collection: 'visitor_profiles',

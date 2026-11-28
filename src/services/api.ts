@@ -24,7 +24,11 @@ import {
   VisitorProfilesResponse,
   VisitorProfileDetail,
   VisitorActivityFilter,
-  VisitorActivityRange
+  VisitorActivityRange,
+  VisitorTypeFilter,
+  HighlyInterestedPeriod,
+  HighlyInterestedSort,
+  HighlyInterestedVisitorsResponse,
 } from '@/types';
 
 // Beauty-related interfaces
@@ -774,9 +778,40 @@ class ApiService {
     limit: number;
     search?: string;
     filter?: VisitorActivityFilter;
+    visitorType?: VisitorTypeFilter;
   }): Promise<VisitorProfilesResponse> {
     const response: AxiosResponse<ApiResponse<VisitorProfilesResponse>> = await this.api.get('/visitor-profiles', { params });
     return response.data.data!;
+  }
+
+  async getHighlyInterestedVisitors(params: {
+    page: number;
+    limit: number;
+    period: HighlyInterestedPeriod;
+    sort: HighlyInterestedSort;
+  }): Promise<HighlyInterestedVisitorsResponse> {
+    const response: AxiosResponse<ApiResponse<HighlyInterestedVisitorsResponse>> =
+      await this.api.get('/visitor-profiles/highly-interested', { params });
+    return response.data.data!;
+  }
+
+  async updateVisitorInterest(visitorId: string, interestOverride: string): Promise<VisitorProfileRecord> {
+    const response: AxiosResponse<ApiResponse<{ profile: VisitorProfileRecord }>> =
+      await this.api.patch(`/visitor-profiles/${encodeURIComponent(visitorId)}/outreach`, { interestOverride });
+    return response.data.data!.profile;
+  }
+
+  async recordVisitorMessageClick(visitorId: string): Promise<number> {
+    const response: AxiosResponse<ApiResponse<{ whatsappMessageCount: number }>> =
+      await this.api.post(`/visitor-profiles/${encodeURIComponent(visitorId)}/outreach`);
+    return response.data.data!.whatsappMessageCount;
+  }
+
+  async findVisitorProfileByMobile(mobile: string): Promise<Pick<VisitorProfileRecord, 'name' | 'mobile' | 'city'> | null> {
+    const response: AxiosResponse<ApiResponse<{
+      profile: Pick<VisitorProfileRecord, 'name' | 'mobile' | 'city'> | null;
+    }>> = await this.api.get(`/visitor-profiles/search/${encodeURIComponent(mobile)}`);
+    return response.data.data!.profile;
   }
 
   async updateVisitorProfile(

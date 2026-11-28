@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, type DragEvent } from 'react';
 import Image from 'next/image';
 import { apiService } from '@/services/api';
 import { Product } from '@/types';
@@ -14,6 +14,7 @@ function HighlightedProductsPage() {
   const [highlightedProducts, setHighlightedProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [savingOrder, setSavingOrder] = useState(false);
 
   useEffect(() => {
     fetchProducts();
@@ -64,6 +65,35 @@ function HighlightedProductsPage() {
     }
   };
 
+  const handleDropHighlightedProduct = async (event: DragEvent<HTMLDivElement>, targetId: string) => {
+    event.preventDefault();
+    if (savingOrder) return;
+
+    const sourceId = event.dataTransfer.getData('text/plain');
+    const sourceIndex = highlightedProducts.findIndex((product) => product._id === sourceId);
+    const targetIndex = highlightedProducts.findIndex((product) => product._id === targetId);
+    if (sourceIndex < 0 || targetIndex < 0 || sourceIndex === targetIndex) return;
+
+    const previousOrder = highlightedProducts;
+    const nextOrder = [...highlightedProducts];
+    const [movedProduct] = nextOrder.splice(sourceIndex, 1);
+    nextOrder.splice(targetIndex, 0, movedProduct);
+    setHighlightedProducts(nextOrder);
+    setSavingOrder(true);
+    setError(null);
+    try {
+      await apiService.updateHighlightOrder(
+        nextOrder.map((product, index) => ({ id: product._id, order: index + 1 })),
+      );
+    } catch (err) {
+      setHighlightedProducts(previousOrder);
+      setError('Failed to save highlighted product order');
+      console.error('Error updating highlighted product order:', err);
+    } finally {
+      setSavingOrder(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="space-y-6">
@@ -97,7 +127,9 @@ function HighlightedProductsPage() {
       <div className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm">
         <div className="border-b border-gray-100 px-6 py-4">
           <h3 className="text-lg font-semibold text-gray-900">Current Highlighted Products</h3>
-          <p className="mt-0.5 text-sm text-gray-500">Click remove to take a product off the highlighted list</p>
+          <p className="mt-0.5 text-sm text-gray-500">
+            Drag to set the pinned order shown first in Trending Outfits. {savingOrder ? 'Saving order...' : 'Click remove to unpin a product.'}
+          </p>
         </div>
 
         <div className="divide-y divide-gray-50">
@@ -113,7 +145,17 @@ function HighlightedProductsPage() {
             highlightedProducts.map((product, index) => (
               <div
                 key={product._id}
-                className="flex items-center justify-between px-6 py-4 transition-colors hover:bg-[#f7ede8]/40"
+                draggable={!savingOrder}
+                onDragStart={(event) => {
+                  event.dataTransfer.effectAllowed = 'move';
+                  event.dataTransfer.setData('text/plain', product._id);
+                }}
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = 'move';
+                }}
+                onDrop={(event) => void handleDropHighlightedProduct(event, product._id)}
+                className="flex cursor-grab items-center justify-between px-6 py-4 transition-colors hover:bg-[#f7ede8]/40 active:cursor-grabbing"
               >
                 <div className="flex items-center space-x-4">
                   <div className="w-8 text-sm font-medium text-gray-400">

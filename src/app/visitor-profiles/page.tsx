@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { ArrowPathIcon, EyeIcon, MagnifyingGlassIcon, PencilSquareIcon, TrashIcon, UserGroupIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import ProtectedRoute from '@/components/ProtectedRoute';
 import { apiService } from '@/services/api';
-import type { VisitorActivityFilter, VisitorProfileRecord } from '@/types';
+import type { VisitorActivityFilter, VisitorProfileRecord, VisitorTypeFilter } from '@/types';
 import WhatsAppIcon from '@/components/WhatsAppIcon';
 
 const PAGE_SIZE = 20;
@@ -17,6 +17,12 @@ const ACTIVITY_FILTERS: Array<{ key: VisitorActivityFilter; label: string }> = [
   { key: 'yesterday', label: 'Yesterday' },
   { key: 'last_15_days', label: 'Last 15 Days' },
   { key: 'not_visited_30', label: 'Not Visited (30+ Days)' },
+];
+
+const VISITOR_TYPE_FILTERS: Array<{ key: VisitorTypeFilter; label: string }> = [
+  { key: 'all', label: 'All' },
+  { key: 'new', label: 'New' },
+  { key: 'existing', label: 'Existing' },
 ];
 
 const formatDateTime = (value: string | null | undefined) => {
@@ -52,6 +58,7 @@ function VisitorProfilesPage() {
   const [profiles, setProfiles] = useState<VisitorProfileRecord[]>([]);
   const [search, setSearch] = useState('');
   const [activityFilter, setActivityFilter] = useState<VisitorActivityFilter>('all');
+  const [visitorTypeFilter, setVisitorTypeFilter] = useState<VisitorTypeFilter>('all');
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
@@ -72,7 +79,13 @@ function VisitorProfilesPage() {
       setLoading(true);
       setError('');
       try {
-        const result = await apiService.getVisitorProfiles({ page, limit: PAGE_SIZE, search });
+        const result = await apiService.getVisitorProfiles({
+          page,
+          limit: PAGE_SIZE,
+          search,
+          filter: activityFilter,
+          visitorType: visitorTypeFilter,
+        });
         if (!active) return;
         setProfiles(result.profiles);
         setTotal(result.total);
@@ -92,7 +105,7 @@ function VisitorProfilesPage() {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [page, refreshKey, search, activityFilter]);
+  }, [page, refreshKey, search, activityFilter, visitorTypeFilter]);
 
   const startEditing = (profile: VisitorProfileRecord) => {
     setEditingProfile(profile);
@@ -115,7 +128,9 @@ function VisitorProfilesPage() {
     try {
       const updatedProfile = await apiService.updateVisitorProfile(editingProfile.visitorId, editForm);
       setProfiles((currentProfiles) => currentProfiles.map((profile) =>
-        profile.visitorId === updatedProfile.visitorId ? updatedProfile : profile,
+        profile.visitorId === updatedProfile.visitorId
+          ? { ...profile, ...updatedProfile, visitorType: profile.visitorType }
+          : profile,
       ));
       setEditingProfile(null);
       setNotice('Visitor details updated successfully.');
@@ -214,6 +229,29 @@ function VisitorProfilesPage() {
             </button>
           ))}
         </div>
+        <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-gray-100 pt-4">
+          <span className="mr-1 text-xs font-semibold uppercase tracking-wide text-gray-500">Visitor type</span>
+          {VISITOR_TYPE_FILTERS.map((option) => (
+            <button
+              key={option.key}
+              type="button"
+              onClick={() => {
+                setVisitorTypeFilter(option.key);
+                setPage(1);
+              }}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                visitorTypeFilter === option.key
+                  ? 'bg-[#b87570] text-white shadow-sm'
+                  : 'bg-[#f7ede8] text-[#633b3b] hover:bg-[#f0ddd5]'
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
+          <span className="basis-full text-xs text-gray-500">
+            New: no activity after registration day. Existing: activity on a later date.
+          </span>
+        </div>
       </section>
 
       {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
@@ -248,84 +286,99 @@ function VisitorProfilesPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
-                {profiles.map((profile) => (
-                  <tr key={profile.visitorId} className="transition-colors hover:bg-[#f7ede8]/40">
-                    <td className="whitespace-nowrap px-6 py-4">
-                      <Link
-                        href={`/visitor-profiles/${encodeURIComponent(profile.visitorId)}`}
-                        className="group/name flex items-center gap-3"
-                      >
-                        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#f7ede8] text-sm font-semibold text-[#633b3b]">
-                          {getInitials(profile.name)}
-                        </div>
-                        <span className="font-medium text-gray-900 transition-colors group-hover/name:text-[#b87570]">
-                          {profile.name}
-                        </span>
-                      </Link>
-                    </td>
-                    <td className="whitespace-nowrap px-6 py-4 text-gray-600">
-                      <div className="flex items-center gap-2">
-                        <a href={`tel:${profile.mobile}`} className="transition-colors hover:text-[#b87570]">{profile.mobile}</a>
-                        <a
-                          href={`https://wa.me/91${profile.mobile.replace(/\D/g, '').slice(-10)}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-label={`Open WhatsApp chat with ${profile.name}`}
-                          title="Chat on WhatsApp"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 transition-colors hover:bg-emerald-100"
-                        >
-                          <WhatsAppIcon className="h-5 w-5" />
-                        </a>
-                      </div>
-                    </td>
-                    <td className="whitespace-nowrap px-6 py-4 text-gray-600">{profile.city}</td>
-                    <td className="whitespace-nowrap px-6 py-4 text-gray-600">{new Date(profile.createdAt).toLocaleString('en-IN')}</td>
-                    <td className="whitespace-nowrap px-6 py-4">
-                      {profile.lastSeen ? (
-                        <div className="flex flex-col">
-                          <span className="text-sm font-medium text-gray-900">{formatRelative(profile.lastSeen)}</span>
-                          <span className="text-xs text-gray-500">{formatDateTime(profile.lastSeen)}</span>
-                        </div>
-                      ) : (
-                        <span className="text-sm text-gray-400">No activity yet</span>
-                      )}
-                    </td>
-                    <td className="whitespace-nowrap px-6 py-4">
-                      <div className="flex items-center gap-1.5">
+                {profiles.map((profile) => {
+                  const isNewVisitor = profile.visitorType !== 'existing';
+                  return (
+                    <tr
+                      key={profile.visitorId}
+                      className={`transition-colors ${
+                        isNewVisitor
+                          ? 'bg-amber-50/50 hover:bg-amber-100/70'
+                          : 'bg-sky-50/45 hover:bg-sky-100/60'
+                      }`}
+                    >
+                      <td className="whitespace-nowrap px-6 py-4">
                         <Link
                           href={`/visitor-profiles/${encodeURIComponent(profile.visitorId)}`}
-                          aria-label={`View activity for ${profile.name}`}
-                          title="View visitor activity"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 transition-colors hover:bg-[#f7ede8] hover:text-[#b87570]"
+                          className="group/name flex items-center gap-3"
                         >
-                          <EyeIcon className="h-5 w-5" />
+                          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#f7ede8] text-sm font-semibold text-[#633b3b]">
+                            {getInitials(profile.name)}
+                          </div>
+                          <span className="font-medium text-gray-900 transition-colors group-hover/name:text-[#b87570]">
+                            {profile.name}
+                          </span>
+                          <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            isNewVisitor ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'
+                          }`}>
+                            {isNewVisitor ? 'New' : 'Existing'}
+                          </span>
                         </Link>
-                        <button
-                          type="button"
-                          onClick={() => startEditing(profile)}
-                          aria-label={`Edit ${profile.name}`}
-                          title="Edit visitor details"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 transition-colors hover:bg-[#f7ede8] hover:text-[#b87570]"
-                        >
-                          <PencilSquareIcon className="h-5 w-5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setProfileToDelete(profile);
-                            setMutationError('');
-                            setNotice('');
-                          }}
-                          aria-label={`Delete ${profile.name}`}
-                          title="Delete visitor details"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-red-500 transition-colors hover:bg-red-50 hover:text-red-600"
-                        >
-                          <TrashIcon className="h-5 w-5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="whitespace-nowrap px-6 py-4 text-gray-600">
+                        <div className="flex items-center gap-2">
+                          <a href={`tel:${profile.mobile}`} className="transition-colors hover:text-[#b87570]">{profile.mobile}</a>
+                          <a
+                            href={`https://wa.me/91${profile.mobile.replace(/\D/g, '').slice(-10)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`Open WhatsApp chat with ${profile.name}`}
+                            title="Chat on WhatsApp"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 transition-colors hover:bg-emerald-100"
+                          >
+                            <WhatsAppIcon className="h-5 w-5" />
+                          </a>
+                        </div>
+                      </td>
+                      <td className="whitespace-nowrap px-6 py-4 text-gray-600">{profile.city}</td>
+                      <td className="whitespace-nowrap px-6 py-4 text-gray-600">{new Date(profile.createdAt).toLocaleString('en-IN')}</td>
+                      <td className="whitespace-nowrap px-6 py-4">
+                        {profile.lastSeen ? (
+                          <div className="flex flex-col">
+                            <span className="text-sm font-medium text-gray-900">{formatRelative(profile.lastSeen)}</span>
+                            <span className="text-xs text-gray-500">{formatDateTime(profile.lastSeen)}</span>
+                          </div>
+                        ) : (
+                          <span className="text-sm text-gray-400">No activity yet</span>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-6 py-4">
+                        <div className="flex items-center gap-1.5">
+                          <Link
+                            href={`/visitor-profiles/${encodeURIComponent(profile.visitorId)}`}
+                            aria-label={`View activity for ${profile.name}`}
+                            title="View visitor activity"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 transition-colors hover:bg-[#f7ede8] hover:text-[#b87570]"
+                          >
+                            <EyeIcon className="h-5 w-5" />
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => startEditing(profile)}
+                            aria-label={`Edit ${profile.name}`}
+                            title="Edit visitor details"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 transition-colors hover:bg-[#f7ede8] hover:text-[#b87570]"
+                          >
+                            <PencilSquareIcon className="h-5 w-5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setProfileToDelete(profile);
+                              setMutationError('');
+                              setNotice('');
+                            }}
+                            aria-label={`Delete ${profile.name}`}
+                            title="Delete visitor details"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-red-500 transition-colors hover:bg-red-50 hover:text-red-600"
+                          >
+                            <TrashIcon className="h-5 w-5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

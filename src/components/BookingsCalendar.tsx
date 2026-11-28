@@ -126,37 +126,15 @@ const BookingsCalendar: React.FC<Props> = ({ onRefresh }) => {
     setIsEditing(false);
   };
 
-  const handleEditSave = async (updatedBooking: Partial<Booking>) => {
-    try {
-      // Clean the booking data to remove immutable fields
-      const cleanData: Record<string, unknown> = { ...updatedBooking };
-      delete cleanData._id;
-      delete cleanData.__v;
-      delete cleanData.bookingId;
-      delete cleanData.createdAt;
-      delete cleanData.updatedAt;
-      
-      // Clean items array if present
-      if (cleanData.items && Array.isArray(cleanData.items)) {
-        cleanData.items = cleanData.items.map((item: Record<string, unknown>) => {
-          const cleanItem = { ...item };
-          delete cleanItem._id;
-          return cleanItem;
-        });
-      }
-      
-      await apiService.updateBooking(selected!._id, cleanData as Partial<Booking>);
-      setIsEditing(false);
-      setSelected(null);
-      fetchBookings();
-      if (onRefresh) onRefresh();
-
-      // Trigger dashboard refresh
-      localStorage.setItem('dashboardRefreshNeeded', Date.now().toString());
-    } catch (err) {
-      console.error('Failed to update booking:', err);
-      alert('Failed to update booking');
-    }
+  // BookingForm already saved the booking (PUT /bookings/:id). Saving the returned,
+  // populated booking a second time re-sent dress objects and could overwrite fresh
+  // totals, so here we only close the editor and reload.
+  const handleEditSave = async () => {
+    setIsEditing(false);
+    setSelected(null);
+    fetchBookings();
+    if (onRefresh) onRefresh();
+    localStorage.setItem('dashboardRefreshNeeded', Date.now().toString());
   };
 
   const handleDeleteClick = () => {

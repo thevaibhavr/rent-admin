@@ -18,6 +18,7 @@ import {
   XMarkIcon,
   UserCircleIcon,
   UserPlusIcon,
+  FireIcon,
   ArrowRightOnRectangleIcon
 } from '@heroicons/react/24/outline';
 import { useAuth } from '@/contexts/AuthContext';
@@ -47,6 +48,7 @@ const clothsNavigationGroups = [
       { name: 'Users', href: '/users', icon: UsersIcon },
       { name: 'Customers', href: '/customers', icon: UserCircleIcon },
       { name: 'Visitor Details', href: '/visitor-profiles', icon: UserPlusIcon },
+      { name: 'Highly Interested', href: '/highly-interested', icon: FireIcon },
     ],
   },
   {
@@ -142,6 +144,7 @@ function SidebarNavigation({
 
 export default function ClothsLayout({ children }: ClothsLayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const pathname = usePathname();
   const router = useRouter();
   const { user, logout, loading } = useAuth();
@@ -208,41 +211,66 @@ export default function ClothsLayout({ children }: ClothsLayoutProps) {
       </div>
 
       {/* Desktop sidebar */}
-      <div className="hidden lg:fixed lg:inset-y-0 lg:flex lg:w-72 lg:flex-col">
-        <div className="flex min-h-0 flex-1 flex-col border-r border-white/10 bg-gradient-to-b from-[#302628] to-[#211b1d]">
-          <div className="flex h-[76px] items-center gap-3 border-b border-white/10 px-5">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#b87570] text-white shadow-lg shadow-black/20">
-              <SparklesIcon className="h-5 w-5" />
-            </span>
-            <div>
-              <h1 className="text-sm font-semibold tracking-wide text-white">RentTheMoment</h1>
-              <p className="mt-0.5 text-[11px] text-white/50">Clothing admin</p>
+      {desktopSidebarOpen && (
+        <div className="hidden lg:fixed lg:inset-y-0 lg:flex lg:w-72 lg:flex-col">
+          <div className="flex min-h-0 flex-1 flex-col border-r border-white/10 bg-gradient-to-b from-[#302628] to-[#211b1d]">
+            <div className="flex h-[76px] items-center justify-between border-b border-white/10 px-5">
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#b87570] text-white shadow-lg shadow-black/20">
+                  <SparklesIcon className="h-5 w-5" />
+                </span>
+                <div>
+                  <h1 className="text-sm font-semibold tracking-wide text-white">RentTheMoment</h1>
+                  <p className="mt-0.5 text-[11px] text-white/50">Clothing admin</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDesktopSidebarOpen(false)}
+                aria-label="Close sidebar"
+                title="Close sidebar"
+                className="rounded-lg p-2 text-white/60 transition-colors hover:bg-white/10 hover:text-white"
+              >
+                <XMarkIcon className="h-5 w-5" />
+              </button>
             </div>
-          </div>
-          <SidebarNavigation pathname={pathname} />
-          <div className="border-t border-white/10 p-4">
-            <div className="flex items-center gap-3 rounded-xl bg-white/[0.06] px-3 py-3">
-              <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.6)]" />
-              <div>
-                <p className="text-xs font-medium text-white/80">Workspace active</p>
-                <p className="mt-0.5 text-[10px] text-white/40">Clothing rentals</p>
+            <SidebarNavigation pathname={pathname} />
+            <div className="border-t border-white/10 p-4">
+              <div className="flex items-center gap-3 rounded-xl bg-white/[0.06] px-3 py-3">
+                <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.6)]" />
+                <div>
+                  <p className="text-xs font-medium text-white/80">Workspace active</p>
+                  <p className="mt-0.5 text-[10px] text-white/40">Clothing rentals</p>
+                </div>
               </div>
             </div>
           </div>
         </div>
-      </div>
+      )}
 
       {/* Main content */}
-      <div className="lg:pl-72">
+      <div className={desktopSidebarOpen ? 'lg:pl-72' : ''}>
         {/* Top bar */}
         <div className="sticky top-0 z-40 flex h-16 shrink-0 items-center gap-x-4 border-b border-gray-200 bg-white px-4 shadow-sm sm:gap-x-6 sm:px-6 lg:px-8">
           <button
             type="button"
             className="-m-2.5 p-2.5 text-gray-700 lg:hidden"
             onClick={() => setSidebarOpen(true)}
+            aria-label="Open navigation menu"
           >
             <Bars3Icon className="h-6 w-6" />
           </button>
+          {!desktopSidebarOpen && (
+            <button
+              type="button"
+              className="-m-2.5 hidden p-2.5 text-gray-700 lg:inline-flex"
+              onClick={() => setDesktopSidebarOpen(true)}
+              aria-label="Open sidebar"
+              title="Open sidebar"
+            >
+              <Bars3Icon className="h-6 w-6" />
+            </button>
+          )}
 
           <div className="flex flex-1 gap-x-4 self-stretch lg:gap-x-6">
             <div className="flex flex-1" />

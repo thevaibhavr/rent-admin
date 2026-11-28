@@ -1,29 +1,26 @@
 "use client";
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
-import ImageUpload from './ImageUpload';
-import { apiService } from '@/services/api';
-import { Product, Booking, Customer } from '@/types';
 import toast from 'react-hot-toast';
 import {
-  UserIcon,
-  ScaleIcon,
-  CalendarDaysIcon,
-  InformationCircleIcon,
-  ShoppingBagIcon,
-  TagIcon,
-  CreditCardIcon,
-  ClockIcon,
   BanknotesIcon,
-  CalculatorIcon,
   CheckCircleIcon,
+  ChevronDownIcon,
   MagnifyingGlassIcon,
   PlusIcon,
+  ShoppingBagIcon,
   TrashIcon,
+  UserIcon,
 } from '@heroicons/react/24/outline';
+import ImageUpload from './ImageUpload';
+import { apiService } from '@/services/api';
+import { Booking, BookingItem, Customer, Product } from '@/types';
 
-// Surface the server-provided error message (e.g. validation failures) instead of the generic axios text.
+/* ------------------------------------------------------------------ */
+/* Helpers                                                              */
+/* ------------------------------------------------------------------ */
+
 function getErrorMessage(err: unknown, fallback: string): string {
   const axiosError = err as { response?: { data?: { error?: string; message?: string } } };
   const serverMessage = axiosError?.response?.data?.error || axiosError?.response?.data?.message;
@@ -32,1722 +29,1059 @@ function getErrorMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
-interface BookingItemFormData {
+const num = (value: unknown) => {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+};
+const inr = (value: number) => `₹${Math.round(value).toLocaleString('en-IN')}`;
+const toDateInput = (value?: string) => (value ? String(value).split('T')[0] : '');
+const today = () => new Date().toISOString().split('T')[0];
+
+type DressInfo = { name: string; price?: number; image?: string; brand?: string };
+
+type ItemForm = {
+  key: string;
   dressId: string;
-  originalPrice?: number;
-  priceAfterBargain: number;
-  discount?: number;
+  dress?: DressInfo;
 
-  // Payment tracking
-  bookingAmount?: number;
-  advance?: number;
-  pending?: number;
-  finalPayment?: number;
-  totalPaid?: number;
+  originalPrice: number; // dress ka listed price
+  priceAfterBargain: number; // discount ke baad final price
 
-  securityAmount?: number;
+  // Payments received (all count towards "received")
+  bookingAmount: number;
+  advance: number;
+  finalPayment: number;
+  securityAmount: number; // refundable deposit, never part of received
 
-  // Additional costs
-  additionalCosts?: Array<{reason: string, amount: number}>;
+  bookingDate: string;
+  useDress: string;
+  useDressDate: string;
+  useDressTime: '' | 'morning' | 'day' | 'evening';
 
-  // Transport & Delivery
   sendDate: string;
+  receiveDate: string;
   deliveryMethod: 'parcel' | 'bus' | 'courier' | 'hand_delivery' | 'other';
   transportCost: number;
   transportPaidBy: 'business' | 'customer';
-
-  // Booking & Timeline
-  bookingDate?: string; // Date when dress was booked
-
-  // Usage & Return
-  receiveDate: string;
-  dressImage?: string;
-  useDress?: string; // Function/purpose (wedding, party, etc.)
-  useDressDate?: string;
-  useDressTime?: 'morning' | 'day' | 'evening';
-
-  // Processing & Quality Check
   dryCleaningCost: number;
+  repairCost: number;
+  additionalCosts: Array<{ reason: string; amount: number }>;
   conditionOnReturn: 'excellent' | 'very_good' | 'good' | 'fair' | 'damaged' | 'lost';
   damageDescription: string;
-  repairCost: number;
   isRepairable: boolean;
-
-  // Financial calculations (auto-calculated)
-  totalCost: number;
-  profit: number;
+  dressImage: string;
   status: 'booked' | 'paid' | 'sent' | 'delivered' | 'in_use' | 'returned' | 'processing' | 'completed' | 'damaged' | 'lost';
-}
+};
 
-interface BookingFormData {
-  items: BookingItemFormData[];
-  customer: {
-    name: string;
-    image?: string;
-    location?: string;
-    mobile?: string;
-    email?: string;
-    emergencyContact?: {
-      name?: string;
-      phone?: string;
-    };
-    measurements?: {
-      bust?: number;
-      waist?: number;
-      hips?: number;
-      shoulder?: number;
-      length?: number;
-      size?: string;
-    };
+type CustomerForm = {
+  name: string;
+  mobile: string;
+  location: string;
+  email: string;
+  image: string;
+  size: string;
+  bust?: number;
+  waist?: number;
+  hips?: number;
+  shoulder?: number;
+  length?: number;
+  emergencyName: string;
+  emergencyPhone: string;
+};
+
+type BookingStatus = 'active' | 'completed' | 'canceled';
+
+const paidOf = (item: ItemForm) => item.bookingAmount + item.advance + item.finalPayment;
+const pendingOf = (item: ItemForm) => Math.max(0, item.priceAfterBargain - paidOf(item));
+const extraOf = (item: ItemForm) => Math.max(0, paidOf(item) - item.priceAfterBargain);
+const costOf = (item: ItemForm) =>
+  item.transportCost + item.dryCleaningCost + item.repairCost + item.additionalCosts.reduce((s, c) => s + num(c.amount), 0);
+
+let keySeed = 0;
+const newKey = () => `item-${Date.now()}-${keySeed++}`;
+
+const emptyItem = (): ItemForm => ({
+  key: newKey(),
+  dressId: '',
+  originalPrice: 0,
+  priceAfterBargain: 0,
+  bookingAmount: 0,
+  advance: 0,
+  finalPayment: 0,
+  securityAmount: 0,
+  bookingDate: today(),
+  useDress: '',
+  useDressDate: '',
+  useDressTime: '',
+  sendDate: '',
+  receiveDate: '',
+  deliveryMethod: 'parcel',
+  transportCost: 0,
+  transportPaidBy: 'business',
+  dryCleaningCost: 0,
+  repairCost: 0,
+  additionalCosts: [],
+  conditionOnReturn: 'good',
+  damageDescription: '',
+  isRepairable: true,
+  dressImage: '',
+  status: 'booked',
+});
+
+const itemFromBooking = (item: BookingItem): ItemForm => {
+  const populated = typeof item.dressId === 'object' && item.dressId ? (item.dressId as Product) : undefined;
+  const price = num(item.priceAfterBargain);
+  return {
+    key: newKey(),
+    dressId: typeof item.dressId === 'string' ? item.dressId : populated?._id ?? '',
+    dress: populated
+      ? { name: populated.name, price: populated.price, image: populated.images?.[0], brand: populated.brand }
+      : undefined,
+    // Old bookings did not save the listed price, so show "no discount" rather than guess one.
+    originalPrice: num(item.originalPrice) || price,
+    priceAfterBargain: price,
+    bookingAmount: num(item.bookingAmount),
+    advance: num(item.advance),
+    finalPayment: num(item.finalPayment),
+    securityAmount: num(item.securityAmount),
+    bookingDate: toDateInput(item.bookingDate) || today(),
+    useDress: item.useDress ?? '',
+    useDressDate: toDateInput(item.useDressDate),
+    useDressTime: (item.useDressTime as ItemForm['useDressTime']) ?? '',
+    sendDate: toDateInput(item.sendDate),
+    receiveDate: toDateInput(item.receiveDate),
+    deliveryMethod: item.deliveryMethod ?? 'parcel',
+    transportCost: num(item.transportCost),
+    transportPaidBy: item.transportPaidBy ?? 'business',
+    dryCleaningCost: num(item.dryCleaningCost),
+    repairCost: num(item.repairCost),
+    additionalCosts: (item.additionalCosts ?? []).map((c) => ({ reason: c.reason ?? '', amount: num(c.amount) })),
+    conditionOnReturn: item.conditionOnReturn ?? 'good',
+    damageDescription: item.damageDescription ?? '',
+    isRepairable: item.isRepairable ?? true,
+    dressImage: item.dressImage ?? '',
+    status: item.status ?? 'booked',
   };
-  deliveryAddress?: string;
-  rentalDuration?: number; // Number of days
-  returnDeadline?: string;
-  paymentMethod?: 'cash' | 'online' | 'card' | 'bank_transfer' | 'upi';
-  specialInstructions?: string;
-  referenceCustomer?: string;
-  adminNotes?: string;
-  customerNotes?: string;
-  status?: 'active' | 'completed' | 'canceled';
-}
+};
+
+/* ------------------------------------------------------------------ */
+/* Small UI pieces                                                      */
+/* ------------------------------------------------------------------ */
+
+const inputClass =
+  'block w-full rounded-xl border border-gray-200 bg-white px-3.5 py-3 text-base text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30 sm:text-sm';
+
+const Field: React.FC<{ label: string; hint?: string; children: React.ReactNode; className?: string }> = ({
+  label,
+  hint,
+  children,
+  className = '',
+}) => (
+  <label className={`block ${className}`}>
+    <span className="mb-1.5 block text-sm font-medium text-gray-800">{label}</span>
+    {children}
+    {hint && <span className="mt-1 block text-xs text-gray-500">{hint}</span>}
+  </label>
+);
+
+const MoneyInput: React.FC<{ value: number; onChange: (v: number) => void; placeholder?: string }> = ({
+  value,
+  onChange,
+  placeholder = '0',
+}) => (
+  <div className="relative">
+    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400">₹</span>
+    <input
+      type="number"
+      inputMode="numeric"
+      min={0}
+      value={value || ''}
+      onChange={(e) => onChange(Math.max(0, num(e.target.value)))}
+      placeholder={placeholder}
+      className={`${inputClass} pl-8`}
+    />
+  </div>
+);
+
+const Card: React.FC<{ icon: React.ReactNode; title: string; subtitle?: string; children: React.ReactNode; action?: React.ReactNode }> = ({
+  icon,
+  title,
+  subtitle,
+  children,
+  action,
+}) => (
+  <section className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm">
+    <div className="flex items-center gap-3 border-b border-gray-100 px-4 py-4 sm:px-6">
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#f7ede8] text-[#b87570]">{icon}</span>
+      <div className="min-w-0 flex-1">
+        <h2 className="text-base font-semibold text-gray-900">{title}</h2>
+        {subtitle && <p className="text-xs text-gray-500">{subtitle}</p>}
+      </div>
+      {action}
+    </div>
+    <div className="p-4 sm:p-6">{children}</div>
+  </section>
+);
+
+const More: React.FC<{ title: string; children: React.ReactNode; defaultOpen?: boolean }> = ({ title, children, defaultOpen }) => (
+  <details open={defaultOpen} className="group rounded-xl border border-gray-100 bg-gray-50">
+    <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-medium text-gray-700">
+      {title}
+      <ChevronDownIcon className="h-4 w-4 transition-transform group-open:rotate-180" />
+    </summary>
+    <div className="border-t border-gray-100 p-4">{children}</div>
+  </details>
+);
+
+/* Dress picker: search by name, tap to choose */
+const DressPicker: React.FC<{ value?: DressInfo; onSelect: (product: Product) => void }> = ({ value, onSelect }) => {
+  const [open, setOpen] = useState(!value);
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<Product[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setLoading(true);
+      try {
+        const response = await apiService.getProducts(1, 20, query ? { search: query } : {});
+        const list = (response?.data as unknown as { products?: Product[] } | undefined)?.products
+          ?? (Array.isArray(response?.data) ? (response.data as unknown as Product[]) : []);
+        if (!cancelled) setResults(list);
+      } catch {
+        if (!cancelled) setResults([]);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [open, query]);
+
+  return (
+    <div>
+      {value && !open && (
+        <div className="flex items-center gap-3 rounded-xl border border-gray-200 bg-white p-3">
+          {value.image ? (
+            <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-gray-100">
+              <Image src={value.image} alt={value.name} fill sizes="56px" className="object-cover" />
+            </div>
+          ) : (
+            <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-gray-100 text-xs text-gray-400">No photo</div>
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="truncate font-medium text-gray-900">{value.name}</div>
+            <div className="text-sm text-gray-500">
+              {value.brand ? `${value.brand} · ` : ''}
+              {value.price ? `Listed ${inr(value.price)}` : ''}
+            </div>
+          </div>
+          <button type="button" onClick={() => setOpen(true)} className="rounded-lg px-3 py-2 text-sm font-medium text-[#b87570] hover:bg-[#f7ede8]">
+            Badlein
+          </button>
+        </div>
+      )}
+
+      {open && (
+        <div className="rounded-xl border border-gray-200 bg-white">
+          <div className="relative border-b border-gray-100 p-2">
+            <MagnifyingGlassIcon className="pointer-events-none absolute left-5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+            <input
+              autoFocus={!value}
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Dress ka naam likhkar search karein"
+              className={`${inputClass} pl-10`}
+            />
+          </div>
+          <div className="max-h-72 overflow-y-auto">
+            {loading ? (
+              <div className="p-4 text-center text-sm text-gray-500">Dhoondh rahe hain…</div>
+            ) : results.length === 0 ? (
+              <div className="p-4 text-center text-sm text-gray-500">Koi dress nahi mili</div>
+            ) : (
+              results.map((product) => (
+                <button
+                  key={product._id}
+                  type="button"
+                  onClick={() => {
+                    onSelect(product);
+                    setOpen(false);
+                    setQuery('');
+                  }}
+                  className="flex w-full items-center gap-3 border-b border-gray-50 px-3 py-2.5 text-left hover:bg-[#f7ede8]/60"
+                >
+                  {product.images?.[0] ? (
+                    <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-gray-100">
+                      <Image src={product.images[0]} alt={product.name} fill sizes="48px" className="object-cover" />
+                    </div>
+                  ) : (
+                    <div className="h-12 w-12 shrink-0 rounded-lg bg-gray-100" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium text-gray-900">{product.name}</div>
+                    <div className="text-xs text-gray-500">{product.price ? inr(product.price) : '—'}</div>
+                  </div>
+                </button>
+              ))
+            )}
+          </div>
+          {value && (
+            <button type="button" onClick={() => setOpen(false)} className="w-full border-t border-gray-100 py-2.5 text-sm text-gray-500 hover:bg-gray-50">
+              Band karein
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+/* ------------------------------------------------------------------ */
+/* Main form                                                            */
+/* ------------------------------------------------------------------ */
 
 interface Props {
   onSaved?: (booking: Booking) => void;
   initial?: Partial<Booking>;
 }
 
+const PAYMENT_METHODS: Array<{ value: NonNullable<Booking['paymentMethod']>; label: string }> = [
+  { value: 'cash', label: 'Cash' },
+  { value: 'upi', label: 'UPI / PhonePe / GPay' },
+  { value: 'online', label: 'Online' },
+  { value: 'bank_transfer', label: 'Bank transfer' },
+  { value: 'card', label: 'Card' },
+];
+
 const BookingForm: React.FC<Props> = ({ onSaved, initial = {} as Partial<Booking> }) => {
-  const [dresses, setDresses] = useState<Product[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [search, setSearch] = useState('');
-  const [openDropdowns, setOpenDropdowns] = useState<Record<number, boolean>>({});
-  const [customerSuggestions, setCustomerSuggestions] = useState<Customer[]>([]);
-  const [showCustomerSuggestions, setShowCustomerSuggestions] = useState(false);
+  const isEdit = Boolean(initial._id);
 
-  const [form, setForm] = useState<BookingFormData>({
-    items: initial.items && initial.items.length > 0 
-      ? initial.items.map(item => ({
-          dressId: typeof item.dressId === 'string' ? item.dressId : item.dressId._id,
-          originalPrice: item.originalPrice ?? item.priceAfterBargain ?? 0,
-          priceAfterBargain: item.priceAfterBargain ?? 0,
-          discount: Math.max(0, (item.originalPrice ?? 0) - (item.priceAfterBargain ?? 0)),
+  const [customer, setCustomer] = useState<CustomerForm>(() => ({
+    name: initial.customer?.name ?? '',
+    mobile: initial.customer?.mobile ?? '',
+    location: initial.customer?.location ?? '',
+    email: initial.customer?.email ?? '',
+    image: initial.customer?.image ?? '',
+    size: initial.customer?.measurements?.size ?? '',
+    bust: initial.customer?.measurements?.bust,
+    waist: initial.customer?.measurements?.waist,
+    hips: initial.customer?.measurements?.hips,
+    shoulder: initial.customer?.measurements?.shoulder,
+    length: initial.customer?.measurements?.length,
+    emergencyName: initial.customer?.emergencyContact?.name ?? '',
+    emergencyPhone: initial.customer?.emergencyContact?.phone ?? '',
+  }));
+  const [items, setItems] = useState<ItemForm[]>(() =>
+    initial.items && initial.items.length > 0 ? initial.items.map(itemFromBooking) : [emptyItem()],
+  );
+  const [paymentMethod, setPaymentMethod] = useState<NonNullable<Booking['paymentMethod']>>(initial.paymentMethod ?? 'cash');
+  const [referenceCustomer, setReferenceCustomer] = useState(initial.referenceCustomer ?? '');
+  const [adminNotes, setAdminNotes] = useState(initial.adminNotes ?? '');
+  const [customerNotes, setCustomerNotes] = useState(initial.customerNotes ?? '');
+  const [deliveryAddress, setDeliveryAddress] = useState(initial.deliveryAddress ?? '');
+  const [rentalDuration, setRentalDuration] = useState<number>(initial.rentalDuration ?? 1);
+  const [returnDeadline, setReturnDeadline] = useState(toDateInput(initial.returnDeadline));
+  const [specialInstructions, setSpecialInstructions] = useState(initial.specialInstructions ?? '');
+  const [status, setStatus] = useState<BookingStatus>(initial.status ?? 'active');
+  const [saving, setSaving] = useState(false);
+  const [visitorProfileLoading, setVisitorProfileLoading] = useState(false);
 
-          // Payment tracking
-          bookingAmount: item.bookingAmount ?? 0,
-          advance: item.advance ?? 0,
-          pending: item.pending ?? 0,
-          finalPayment: item.finalPayment ?? 0,
-          totalPaid: item.totalPaid ?? 0,
+  const [suggestions, setSuggestions] = useState<Customer[]>([]);
+  const suggestionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mobileRef = useRef(customer.mobile);
 
-          securityAmount: item.securityAmount ?? 0,
-
-          // Additional costs
-          additionalCosts: item.additionalCosts ?? [],
-
-          // Booking & Timeline
-          bookingDate: item.bookingDate ? (typeof item.bookingDate === 'string' && item.bookingDate.includes('T') ? item.bookingDate.split('T')[0] : item.bookingDate) : new Date().toISOString().split('T')[0],
-
-          // Transport & Delivery
-          sendDate: item.sendDate ? item.sendDate.split('T')[0] : '',
-          deliveryMethod: item.deliveryMethod ?? 'parcel',
-          transportCost: item.transportCost ?? 0,
-          transportPaidBy: item.transportPaidBy ?? 'business',
-
-          // Usage & Return
-          receiveDate: item.receiveDate ? item.receiveDate.split('T')[0] : '',
-          dressImage: item.dressImage ?? '',
-          useDress: item.useDress ?? '',
-          useDressDate: item.useDressDate ? item.useDressDate.split('T')[0] : '',
-          useDressTime: item.useDressTime ?? undefined,
-
-          // Processing & Quality Check
-          dryCleaningCost: item.dryCleaningCost ?? 0,
-          conditionOnReturn: item.conditionOnReturn ?? 'good',
-          damageDescription: item.damageDescription ?? '',
-          repairCost: item.repairCost ?? 0,
-          isRepairable: item.isRepairable ?? true,
-
-          // Financial calculations
-          totalCost: item.totalCost ?? 0,
-          profit: item.profit ?? 0,
-          status: item.status ?? 'booked'
-        }))
-      : [{
-          dressId: '',
-          priceAfterBargain: 0,
-
-          // Payment tracking
-          bookingAmount: 0,
-          advance: 0,
-          pending: 0,
-          finalPayment: 0,
-          totalPaid: 0,
-
-          securityAmount: 0,
-
-          // Transport & Delivery
-          sendDate: '',
-          deliveryMethod: 'parcel',
-          transportCost: 0,
-          transportPaidBy: 'business',
-
-          // Usage & Return
-          receiveDate: '',
-          dressImage: '',
-          useDress: '',
-          useDressDate: '',
-          useDressTime: undefined,
-
-          // Processing & Quality Check
-          dryCleaningCost: 0,
-          conditionOnReturn: 'good',
-          damageDescription: '',
-          repairCost: 0,
-          isRepairable: true,
-
-          // Financial calculations
-          totalCost: 0,
-          profit: 0,
-          status: 'booked'
-        }],
-    customer: {
-      name: initial.customer?.name ?? '',
-      image: initial.customer?.image ?? '',
-      location: initial.customer?.location ?? '',
-      mobile: initial.customer?.mobile ?? '',
-      email: initial.customer?.email ?? '',
-      emergencyContact: initial.customer?.emergencyContact ?? { name: '', phone: '' },
-      measurements: {
-        bust: initial.customer?.measurements?.bust ?? undefined,
-        waist: initial.customer?.measurements?.waist ?? undefined,
-        hips: initial.customer?.measurements?.hips ?? undefined,
-        shoulder: initial.customer?.measurements?.shoulder ?? undefined,
-        length: initial.customer?.measurements?.length ?? undefined,
-        size: initial.customer?.measurements?.size ?? ''
+  // Dress details for edit mode when the booking came without populated dresses.
+  useEffect(() => {
+    items.forEach((item) => {
+      if (item.dressId && !item.dress) {
+        apiService
+          .getProduct(item.dressId)
+          .then((product) => {
+            setItems((prev) =>
+              prev.map((it) =>
+                it.key === item.key
+                  ? { ...it, dress: { name: product.name, price: product.price, image: product.images?.[0], brand: product.brand } }
+                  : it,
+              ),
+            );
+          })
+          .catch(() => {
+            /* dress may have been deleted; keep the id */
+          });
       }
-    },
-    deliveryAddress: initial.deliveryAddress ?? '',
-    rentalDuration: initial.rentalDuration ?? 1,
-    returnDeadline: initial.returnDeadline ? (typeof initial.returnDeadline === 'string' && initial.returnDeadline.includes('T') ? initial.returnDeadline.split('T')[0] : initial.returnDeadline) : '',
-    paymentMethod: initial.paymentMethod ?? 'cash',
-    specialInstructions: initial.specialInstructions ?? '',
-    referenceCustomer: initial.referenceCustomer ?? '',
-    adminNotes: initial.adminNotes ?? '',
-    customerNotes: initial.customerNotes ?? '',
-    status: initial.status ?? 'active'
-  });
-
-  // Calculate totals
-  const calculateTotals = () => {
-    const totals = form.items.reduce(
-      (acc, item) => ({
-        totalPrice: acc.totalPrice + (item.priceAfterBargain || 0),
-        totalBookingAmount: acc.totalBookingAmount + (item.bookingAmount || 0),
-        totalAdvance: acc.totalAdvance + (item.advance || 0),
-        totalFinalPayment: acc.totalFinalPayment + (item.finalPayment || 0),
-        totalPaid: acc.totalPaid + (item.totalPaid || 0),
-        totalPending: acc.totalPending + (item.pending || 0),
-        totalSecurity: acc.totalSecurity + (item.securityAmount || 0),
-        totalTransportCost: acc.totalTransportCost + (item.transportCost || 0),
-        totalDryCleaningCost: acc.totalDryCleaningCost + (item.dryCleaningCost || 0),
-        totalRepairCost: acc.totalRepairCost + (item.repairCost || 0),
-        totalAdditionalCosts: acc.totalAdditionalCosts + (item.additionalCosts?.reduce((sum, cost) => sum + (cost.amount || 0), 0) || 0),
-        totalOperationalCost: acc.totalOperationalCost + (item.transportCost || 0) + (item.dryCleaningCost || 0) + (item.repairCost || 0) + (item.additionalCosts?.reduce((sum, cost) => sum + (cost.amount || 0), 0) || 0),
-        grossProfit: acc.grossProfit + (item.totalPaid || 0) - (item.priceAfterBargain || 0),
-        netProfit: acc.netProfit + ((item.totalPaid || 0) - (item.priceAfterBargain || 0) - ((item.transportCost || 0) + (item.dryCleaningCost || 0) + (item.repairCost || 0) + (item.additionalCosts?.reduce((sum, cost) => sum + (cost.amount || 0), 0) || 0)))
-      }),
-      {
-        totalPrice: 0,
-        totalBookingAmount: 0,
-        totalAdvance: 0,
-        totalFinalPayment: 0,
-        totalPaid: 0,
-        totalPending: 0,
-        totalSecurity: 0,
-        totalTransportCost: 0,
-        totalDryCleaningCost: 0,
-        totalRepairCost: 0,
-        totalAdditionalCosts: 0,
-        totalOperationalCost: 0,
-        grossProfit: 0,
-        netProfit: 0
-      }
-    );
-    return totals;
-  };
-
-  const totals = calculateTotals();
-
-  const fetchProducts = useCallback(async (searchTerm: string = '') => {
-    try {
-      setLoading(true);
-      const filters: Record<string, string> = {};
-      if (searchTerm) {
-        filters.search = searchTerm;
-      }
-      
-      const response = await apiService.getProducts(1, 100, filters);
-      
-      let items: Product[] = [];
-      if (response && response.data) {
-        if (Array.isArray(response.data.products)) {
-          items = response.data.products;
-        } else if (Array.isArray(response.data)) {
-          items = response.data;
-        }
-      } else if (Array.isArray(response)) {
-        items = response;
-      }
-      
-      setDresses(items);
-    } catch {
-      console.error('Error fetching products');
-      setDresses([]);
-    } finally {
-      setLoading(false);
-    }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    fetchProducts();
-  }, [fetchProducts]);
+  const updateItem = useCallback((key: string, patch: Partial<ItemForm>) => {
+    setItems((prev) => prev.map((it) => (it.key === key ? { ...it, ...patch } : it)));
+  }, []);
 
-  useEffect(() => {
-    const timeoutId = setTimeout(() => {
-      fetchProducts(search);
-    }, 300);
-    return () => clearTimeout(timeoutId);
-  }, [search, fetchProducts]);
-
-  // Update form when initial data changes (for editing)
-  useEffect(() => {
-    if (initial._id) {
-      setForm({
-        items: initial.items && initial.items.length > 0
-          ? (initial.items.map(item => {
-              const dressId = typeof item.dressId === 'string' ? item.dressId : item.dressId._id;
-              // Get the product's actual price from the dresses array, or fall back to stored value
-              const selectedProduct = dresses.find(d => d._id === dressId);
-              const productPrice = selectedProduct?.price || item.originalPrice || item.priceAfterBargain || 0;
-
-              return {
-                dressId,
-                originalPrice: productPrice, // Use the product's actual price
-                priceAfterBargain: item.priceAfterBargain ?? 0,
-                discount: Math.max(0, productPrice - (item.priceAfterBargain ?? 0)), // Recalculate discount
-
-                // Payment tracking
-                bookingAmount: item.bookingAmount ?? 0,
-                advance: item.advance ?? 0,
-                pending: item.pending ?? 0,
-                finalPayment: item.finalPayment ?? 0,
-                totalPaid: item.totalPaid ?? 0,
-
-                securityAmount: item.securityAmount ?? 0,
-
-                // Additional costs
-                additionalCosts: item.additionalCosts ?? [],
-
-                // Booking & Timeline
-                bookingDate: item.bookingDate ? (typeof item.bookingDate === 'string' && item.bookingDate.includes('T') ? item.bookingDate.split('T')[0] : item.bookingDate) : new Date().toISOString().split('T')[0],
-
-                // Transport & Delivery
-                sendDate: item.sendDate ? item.sendDate.split('T')[0] : '',
-                deliveryMethod: item.deliveryMethod ?? 'parcel',
-                transportCost: item.transportCost ?? 0,
-                transportPaidBy: item.transportPaidBy ?? 'business',
-
-                // Usage & Return
-                receiveDate: item.receiveDate ? item.receiveDate.split('T')[0] : '',
-                dressImage: item.dressImage ?? '',
-                useDress: item.useDress ?? '',
-                useDressDate: item.useDressDate ? item.useDressDate.split('T')[0] : '',
-                useDressTime: item.useDressTime ?? undefined,
-
-                // Processing & Quality Check
-                dryCleaningCost: item.dryCleaningCost ?? 0,
-                conditionOnReturn: item.conditionOnReturn ?? 'good',
-                damageDescription: item.damageDescription ?? '',
-                repairCost: item.repairCost ?? 0,
-                isRepairable: item.isRepairable ?? true,
-
-                // Financial calculations
-                totalCost: item.totalCost ?? 0,
-                profit: item.profit ?? 0,
-                status: item.status ?? 'booked'
-              };
-            }))
-          : [{
-              dressId: '',
-              priceAfterBargain: 0,
-
-              // Payment tracking
-              bookingAmount: 0,
-              advance: 0,
-              pending: 0,
-              finalPayment: 0,
-              totalPaid: 0,
-
-              securityAmount: 0,
-
-              // Transport & Delivery
-              sendDate: '',
-              deliveryMethod: 'parcel',
-              transportCost: 0,
-              transportPaidBy: 'business',
-
-              // Usage & Return
-              receiveDate: '',
-              dressImage: '',
-              useDress: '',
-              useDressDate: '',
-              useDressTime: undefined,
-
-              // Processing & Quality Check
-              dryCleaningCost: 0,
-              conditionOnReturn: 'good',
-              damageDescription: '',
-              repairCost: 0,
-              isRepairable: true,
-
-              // Financial calculations
-              totalCost: 0,
-              profit: 0,
-              status: 'booked'
-            }],
-        customer: {
-          name: initial.customer?.name ?? '',
-          image: initial.customer?.image ?? '',
-          location: initial.customer?.location ?? '',
-          mobile: initial.customer?.mobile ?? '',
-          email: initial.customer?.email ?? '',
-          emergencyContact: initial.customer?.emergencyContact ?? { name: '', phone: '' },
-          measurements: {
-            bust: initial.customer?.measurements?.bust ?? undefined,
-            waist: initial.customer?.measurements?.waist ?? undefined,
-            hips: initial.customer?.measurements?.hips ?? undefined,
-            shoulder: initial.customer?.measurements?.shoulder ?? undefined,
-            length: initial.customer?.measurements?.length ?? undefined,
-            size: initial.customer?.measurements?.size ?? ''
-          }
-        },
-        deliveryAddress: initial.deliveryAddress ?? '',
-        rentalDuration: initial.rentalDuration ?? 1,
-        returnDeadline: initial.returnDeadline ? (typeof initial.returnDeadline === 'string' && initial.returnDeadline.includes('T') ? initial.returnDeadline.split('T')[0] : initial.returnDeadline) : '',
-        paymentMethod: initial.paymentMethod ?? 'cash',
-        specialInstructions: initial.specialInstructions ?? '',
-        referenceCustomer: initial.referenceCustomer ?? '',
-        adminNotes: initial.adminNotes ?? '',
-        customerNotes: initial.customerNotes ?? '',
-        status: initial.status ?? 'active'
-      });
-    }
-  }, [initial, dresses]);
-
-  const filtered = dresses.filter(d => 
-    d.name?.toLowerCase().includes(search.toLowerCase()) ||
-    d.description?.toLowerCase().includes(search.toLowerCase()) ||
-    d.brand?.toLowerCase().includes(search.toLowerCase())
-  );
-
-  const handleItemChange = (index: number, field: keyof BookingItemFormData, value: string | number | boolean) => {
-    setForm(prev => ({
-      ...prev,
-      items: prev.items.map((item, i) => {
-        if (i === index) {
-          const updated = { ...item, [field]: value };
-
-          // Auto-calculate financial values
-          if (['bookingAmount', 'advance', 'finalPayment'].includes(field)) {
-            // Recalculate total paid
-            updated.totalPaid = (updated.bookingAmount || 0) + (updated.advance || 0) + (updated.finalPayment || 0);
-            // Recalculate pending amount
-            updated.pending = Math.max(0, (updated.priceAfterBargain || 0) - (updated.totalPaid || 0));
-          }
-
-          // Calculate discount when original price or final price changes
-          if (['originalPrice', 'priceAfterBargain'].includes(field)) {
-            updated.discount = Math.max(0, (updated.originalPrice || 0) - (updated.priceAfterBargain || 0));
-            // Recalculate pending amount based on new final price
-            updated.pending = Math.max(0, (updated.priceAfterBargain || 0) - (updated.totalPaid || 0));
-          }
-
-          if (['transportCost', 'dryCleaningCost', 'repairCost'].includes(field)) {
-            // Recalculate total cost
-            updated.totalCost = (updated.transportCost || 0) + (updated.dryCleaningCost || 0) + (updated.repairCost || 0);
-            // Recalculate profit
-            updated.profit = (updated.totalPaid || 0) - (updated.totalCost || 0);
-          }
-
-          // Update dress image when dress is selected
-          if (field === 'dressId' && typeof value === 'string') {
-            const product = dresses.find(p => p._id === value);
-            if (product && product.images && product.images.length > 0) {
-              updated.dressImage = product.images[0];
+  const selectDress = (key: string, product: Product) => {
+    const listed = num(product.price);
+    setItems((prev) =>
+      prev.map((it) =>
+        it.key === key
+          ? {
+              ...it,
+              dressId: product._id,
+              dress: { name: product.name, price: product.price, image: product.images?.[0], brand: product.brand },
+              dressImage: product.images?.[0] ?? it.dressImage,
+              // New dress: start from the listed price; keep an already-typed final price untouched.
+              originalPrice: listed || it.originalPrice,
+              priceAfterBargain: it.priceAfterBargain > 0 && it.dressId ? it.priceAfterBargain : listed || it.priceAfterBargain,
             }
+          : it,
+      ),
+    );
+  };
+
+  const handleMobileChange = (value: string) => {
+    mobileRef.current = value;
+    setCustomer((prev) => ({ ...prev, mobile: value }));
+    const digits = value.replace(/\D/g, '').slice(-10);
+    const hasValidMobile = /^[6-9]\d{9}$/.test(digits);
+    setVisitorProfileLoading(hasValidMobile);
+    if (suggestionTimer.current) clearTimeout(suggestionTimer.current);
+    if (value.length < 3) {
+      setSuggestions([]);
+      return;
+    }
+    suggestionTimer.current = setTimeout(() => {
+      apiService
+        .searchCustomers(value)
+        .then((response) => {
+          if (mobileRef.current === value) setSuggestions(response.customers || []);
+        })
+        .catch(() => {
+          if (mobileRef.current === value) setSuggestions([]);
+        });
+
+      if (!hasValidMobile) return;
+      apiService
+        .findVisitorProfileByMobile(digits)
+        .then((profile) => {
+          if (profile && mobileRef.current === value) {
+            setCustomer((prev) => ({
+              ...prev,
+              name: profile.name,
+              location: profile.city,
+            }));
           }
-
-          return updated;
-        }
-        return item;
-      })
-    }));
+        })
+        .catch((error: unknown) => {
+          if (mobileRef.current === value) {
+            toast.error(getErrorMessage(error, 'Visitor details lookup failed'));
+          }
+        })
+        .finally(() => {
+          if (mobileRef.current === value) setVisitorProfileLoading(false);
+        });
+    }, 300);
   };
 
-  const addItem = () => {
-    setForm(prev => ({
+  const pickCustomer = (c: Customer) => {
+    if (suggestionTimer.current) clearTimeout(suggestionTimer.current);
+    mobileRef.current = c.mobile ?? '';
+    setVisitorProfileLoading(false);
+    setCustomer((prev) => ({
       ...prev,
-      items: [...prev.items, {
-        dressId: '',
-        originalPrice: 0,
-        priceAfterBargain: 0,
-        discount: 0,
-
-        // Payment tracking
-        bookingAmount: 0,
-        advance: 0,
-        pending: 0,
-        finalPayment: 0,
-        totalPaid: 0,
-
-        securityAmount: 0,
-
-        // Additional costs
-        additionalCosts: [],
-
-        // Booking & Timeline
-        bookingDate: new Date().toISOString().split('T')[0],
-
-        // Transport & Delivery
-        sendDate: '',
-        deliveryMethod: 'parcel',
-        transportCost: 0,
-        transportPaidBy: 'business',
-
-        // Usage & Return
-        receiveDate: '',
-        dressImage: '',
-        useDress: '',
-        useDressDate: '',
-        useDressTime: undefined,
-
-        // Processing & Quality Check
-        dryCleaningCost: 0,
-        conditionOnReturn: 'good',
-        damageDescription: '',
-        repairCost: 0,
-        isRepairable: true,
-
-        // Financial calculations
-        totalCost: 0,
-        profit: 0,
-        status: 'booked'
-      }]
+      name: c.name,
+      mobile: c.mobile ?? '',
+      location: c.location ?? '',
+      email: c.email ?? '',
+      size: c.measurements?.size ?? prev.size,
+      bust: c.measurements?.bust,
+      waist: c.measurements?.waist,
+      hips: c.measurements?.hips,
+      shoulder: c.measurements?.shoulder,
+      length: c.measurements?.length,
+      emergencyName: c.emergencyContact?.name ?? '',
+      emergencyPhone: c.emergencyContact?.phone ?? '',
     }));
+    setSuggestions([]);
   };
 
-  const removeItem = (index: number) => {
-    if (form.items.length > 1) {
-      setForm(prev => ({
-        ...prev,
-        items: prev.items.filter((_, i) => i !== index)
-      }));
+  const totals = useMemo(() => {
+    const price = items.reduce((s, it) => s + it.priceAfterBargain, 0);
+    const paid = items.reduce((s, it) => s + paidOf(it), 0);
+    const pending = items.reduce((s, it) => s + pendingOf(it), 0);
+    const extra = items.reduce((s, it) => s + extraOf(it), 0);
+    const security = items.reduce((s, it) => s + it.securityAmount, 0);
+    const expenses = items.reduce((s, it) => s + costOf(it), 0);
+    return { price, paid, pending, extra, security, expenses };
+  }, [items]);
+
+  /** "Baaki payment mil gaya": puts the remaining amount of each dress into Balance payment. */
+  const receiveAllRemaining = () => {
+    setItems((prev) => prev.map((it) => ({ ...it, finalPayment: it.finalPayment + pendingOf(it) })));
+    toast.success('Baaki payment add ho gayi. Ab "Save" dabayein.');
+  };
+
+  const save = async (overrides?: { status?: BookingStatus }) => {
+    if (!customer.name.trim()) {
+      toast.error('Customer ka naam likhein');
+      return;
     }
-  };
-
-  const handleCustomerChange = async (key: keyof BookingFormData['customer'], value: string) => {
-    setForm(prev => ({
-      ...prev,
-      customer: { ...prev.customer, [key]: value }
-    }));
-
-    // Search for customer suggestions when mobile changes
-    if (key === 'mobile' && value.length >= 3) {
-      try {
-        const response = await apiService.searchCustomers(value);
-        setCustomerSuggestions(response.customers || []);
-        setShowCustomerSuggestions(true);
-      } catch (error) {
-        console.error('Error searching customers:', error);
-        setCustomerSuggestions([]);
-        setShowCustomerSuggestions(false);
-      }
-    } else if (key === 'mobile' && value.length < 3) {
-      setCustomerSuggestions([]);
-      setShowCustomerSuggestions(false);
+    if (items.some((it) => !it.dressId)) {
+      toast.error('Har booking me ek dress chunein');
+      return;
     }
-  };
+    if (items.some((it) => it.priceAfterBargain <= 0)) {
+      toast.error('Har dress ka final price (discount ke baad) likhein');
+      return;
+    }
 
-  const selectCustomerSuggestion = (customer: Customer) => {
-    setForm(prev => ({
-      ...prev,
+    const finalStatus = overrides?.status ?? status;
+    const payload = {
+      items: items.map((it) => {
+        const totalPaid = paidOf(it);
+        const totalCost = costOf(it);
+        return {
+          dressId: it.dressId,
+          originalPrice: it.originalPrice || it.priceAfterBargain,
+          priceAfterBargain: it.priceAfterBargain,
+          discount: Math.max(0, (it.originalPrice || it.priceAfterBargain) - it.priceAfterBargain),
+          bookingAmount: it.bookingAmount,
+          advance: it.advance,
+          finalPayment: it.finalPayment,
+          totalPaid,
+          pending: pendingOf(it),
+          securityAmount: it.securityAmount,
+          additionalCosts: it.additionalCosts.filter((c) => c.reason.trim() || c.amount),
+          bookingDate: it.bookingDate || undefined,
+          sendDate: it.sendDate || undefined,
+          deliveryMethod: it.deliveryMethod,
+          transportCost: it.transportCost,
+          transportPaidBy: it.transportPaidBy,
+          receiveDate: it.receiveDate || undefined,
+          dressImage: it.dressImage || undefined,
+          useDress: it.useDress || undefined,
+          useDressDate: it.useDressDate || undefined,
+          useDressTime: it.useDressTime || undefined,
+          dryCleaningCost: it.dryCleaningCost,
+          conditionOnReturn: it.conditionOnReturn,
+          damageDescription: it.damageDescription,
+          repairCost: it.repairCost,
+          isRepairable: it.isRepairable,
+          totalCost,
+          profit: totalPaid - totalCost,
+          status: it.status,
+        };
+      }),
       customer: {
-        name: customer.name,
-        mobile: customer.mobile,
-        email: customer.email || '',
-        location: customer.location || '',
-        emergencyContact: customer.emergencyContact || { name: '', phone: '' },
-        measurements: customer.measurements || {
-          bust: undefined,
-          waist: undefined,
-          hips: undefined,
-          shoulder: undefined,
-          length: undefined,
-          size: ''
-        }
-      }
-    }));
-    setShowCustomerSuggestions(false);
-  };
+        name: customer.name.trim(),
+        mobile: customer.mobile.trim() || undefined,
+        location: customer.location.trim() || undefined,
+        email: customer.email.trim() || undefined,
+        image: customer.image || undefined,
+        emergencyContact: { name: customer.emergencyName, phone: customer.emergencyPhone },
+        measurements: {
+          bust: customer.bust,
+          waist: customer.waist,
+          hips: customer.hips,
+          shoulder: customer.shoulder,
+          length: customer.length,
+          size: customer.size,
+        },
+      },
+      deliveryAddress: deliveryAddress || undefined,
+      rentalDuration: rentalDuration || undefined,
+      returnDeadline: returnDeadline || undefined,
+      paymentMethod,
+      specialInstructions: specialInstructions || undefined,
+      referenceCustomer: referenceCustomer || undefined,
+      adminNotes: adminNotes || undefined,
+      customerNotes: customerNotes || undefined,
+      status: finalStatus,
+    };
 
-  const handleCompletePayment = async () => {
+    setSaving(true);
     try {
-      // Create payload to mark booking as completed
-      const payload: { status: 'active' | 'completed' | 'canceled' } = {
-        status: 'completed'
-      };
-
-      // Update existing booking to mark as completed
-      const booking = await apiService.updateBooking(initial._id!, payload);
-
-      if (onSaved) onSaved(booking);
-
-      // Use the returned booking data for accurate calculations
-      const finalEarnings = booking.totalPaid || 0;
-      const finalExpenses = booking.totalOperationalCost || 0;
-      const netProfit = booking.netProfit || 0;
-
-      toast.success(
-        <div className="text-left">
-          <div className="font-semibold text-green-800 mb-2">✅ Payment Marked as Completed!</div>
-          <div className="text-sm space-y-1">
-            <div className="flex justify-between">
-              <span>Total Earned:</span>
-              <span className="font-semibold text-green-600">₹{finalEarnings.toLocaleString()}</span>
-            </div>
-            <div className="flex justify-between">
-              <span>Total Spent:</span>
-              <span className="font-semibold text-red-600">₹{finalExpenses.toLocaleString()}</span>
-            </div>
-            <div className="flex justify-between pt-1 border-t border-green-300">
-              <span>Net Profit:</span>
-              <span className={`font-bold ${netProfit >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                ₹{netProfit.toLocaleString()}
-              </span>
-            </div>
-          </div>
-        </div>,
-        { duration: 6000 }
-      );
-
-      // Trigger dashboard refresh
+      const booking = isEdit
+        ? await apiService.updateBooking(initial._id!, payload as unknown as Partial<Booking>)
+        : await apiService.createBooking(payload as unknown as Partial<Booking>);
+      toast.success(isEdit ? 'Booking update ho gayi' : 'Booking ban gayi');
       localStorage.setItem('dashboardRefreshNeeded', Date.now().toString());
+      if (onSaved) onSaved(booking);
     } catch (err) {
       console.error(err);
-      toast.error(getErrorMessage(err, 'Failed to complete payment'));
-    }
-  };
-
-  const handleSubmit = async () => {
-    try {
-      if (form.items.some(item => !item.dressId)) {
-        toast.error('Please select a dress for every booking item');
-        return;
-      }
-      // Convert form data to API format - remove any _id fields
-      const payload = {
-        items: form.items.map(item => {
-          const cleanItem = {
-            dressId: item.dressId,
-            originalPrice: item.originalPrice || 0,
-            priceAfterBargain: item.priceAfterBargain,
-            discount: item.discount || 0,
-            bookingAmount: item.bookingAmount || 0,
-            advance: item.advance || 0,
-            pending: item.pending || 0,
-            finalPayment: item.finalPayment || 0,
-            totalPaid: item.totalPaid || 0,
-            securityAmount: item.securityAmount || 0,
-            additionalCosts: item.additionalCosts || [],
-            bookingDate: item.bookingDate || undefined,
-            sendDate: item.sendDate || undefined,
-            deliveryMethod: item.deliveryMethod,
-            transportCost: item.transportCost,
-            transportPaidBy: item.transportPaidBy,
-            receiveDate: item.receiveDate || undefined,
-            dressImage: item.dressImage || undefined,
-            useDress: item.useDress || undefined,
-            useDressDate: item.useDressDate || undefined,
-            useDressTime: item.useDressTime || undefined,
-            dryCleaningCost: item.dryCleaningCost,
-            conditionOnReturn: item.conditionOnReturn,
-            damageDescription: item.damageDescription,
-            repairCost: item.repairCost,
-            isRepairable: item.isRepairable,
-            totalCost: item.totalCost,
-            profit: item.profit,
-            status: item.status
-          };
-          return cleanItem;
-        }),
-        customer: form.customer,
-        deliveryAddress: form.deliveryAddress || undefined,
-        rentalDuration: form.rentalDuration || undefined,
-        returnDeadline: form.returnDeadline || undefined,
-        paymentMethod: form.paymentMethod || undefined,
-        specialInstructions: form.specialInstructions || undefined,
-        referenceCustomer: form.referenceCustomer || undefined,
-        adminNotes: form.adminNotes || undefined,
-        customerNotes: form.customerNotes || undefined,
-        status: form.status
-      };
-
-      let booking;
-      if (initial._id) {
-        // Update existing booking
-        booking = await apiService.updateBooking(initial._id, payload);
-      } else {
-        // Create new booking
-        booking = await apiService.createBooking(payload);
-      }
-      
-      if (onSaved) onSaved(booking);
-      toast.success('Booking saved successfully!');
-
-      // Trigger dashboard refresh
-      localStorage.setItem('dashboardRefreshNeeded', Date.now().toString());
-    } catch (err) {
-      console.error(err);
-      toast.error(getErrorMessage(err, 'Failed to save booking'));
+      toast.error(getErrorMessage(err, 'Booking save nahi ho paayi'));
+    } finally {
+      setSaving(false);
     }
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-      {/* Header */}
-      <div className="mb-8">
-        <h1 className="text-2xl md:text-3xl font-bold text-gray-900 mb-2">
-          {initial._id ? 'Edit Booking' : 'Create New Booking'}
-        </h1>
-        <p className="text-gray-600">
-          {initial._id ? 'Update booking details and track progress' : 'Fill in the details to create a new rental booking'}
-        </p>
-      </div>
-
-      <div className="space-y-8">
-        {/* Basic Customer Information */}
-        <div className="rounded-2xl border border-gray-100 bg-white shadow-sm overflow-hidden">
-          <div className="flex items-center gap-3 border-b border-gray-100 px-5 py-4 sm:px-6">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#f7ede8] text-[#b87570]">
-              <UserIcon className="h-5 w-5" />
-            </span>
-            <h2 className="text-base font-semibold text-gray-900">Customer Information</h2>
-          </div>
-
-          <div className="p-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              <div className="space-y-2">
-                <label className="block text-sm font-medium text-gray-700">Full Name *</label>
-            <input 
-              type="text" 
-              value={form.customer?.name || ''} 
-              onChange={(e) => handleCustomerChange('name', e.target.value)} 
-                  className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                  placeholder="Enter customer name"
-              required
-            />
-          </div>
-
-              <div className="space-y-2 relative">
-                <label className="block text-sm font-medium text-gray-700">Mobile Number *</label>
-            <input
-                  type="tel"
-              value={form.customer?.mobile || ''}
-              onChange={(e) => handleCustomerChange('mobile', e.target.value)}
-                  className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                  placeholder="Enter mobile number"
-                  required
-            />
-                {showCustomerSuggestions && customerSuggestions.length > 0 && (
-                  <div className="absolute z-10 mt-1 max-h-60 w-full overflow-y-auto rounded-xl border border-gray-100 bg-white shadow-lg">
-                    {customerSuggestions.map((customer) => (
-                      <button
-                        key={customer._id}
-                        type="button"
-                        onClick={() => selectCustomerSuggestion(customer)}
-                        className="w-full px-3 py-2 text-left hover:bg-gray-50 border-b border-gray-100 last:border-b-0"
-                      >
-                        <div className="font-medium text-gray-900">{customer.name}</div>
-                        <div className="text-sm text-gray-600">{customer.mobile}</div>
-                        {customer.email && (
-                          <div className="text-xs text-gray-500">{customer.email}</div>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                )}
-          </div>
-
-              <div className="space-y-2">
-                <label className="block text-sm font-medium text-gray-700">Email Address</label>
-                <input
-                  type="email"
-                  value={form.customer?.email || ''}
-                  onChange={(e) => handleCustomerChange('email', e.target.value)}
-                  className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                  placeholder="customer@example.com"
-                />
-              </div>
-
-              <div className="space-y-2 md:col-span-2">
-                <label className="block text-sm font-medium text-gray-700">Address/Location</label>
-            <input 
-              type="text" 
-              value={form.customer?.location || ''} 
-              onChange={(e) => handleCustomerChange('location', e.target.value)} 
-                  className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                  placeholder="Enter address or location"
-            />
-          </div>
-
-              <div className="space-y-2">
-                <label className="block text-sm font-medium text-gray-700">Customer Photo</label>
-                <ImageUpload
-                  value={form.customer?.image || ''}
-                  onChange={(url) => handleCustomerChange('image', url)}
-                />
-          </div>
-        </div>
-        </div>
-      </div>
-
-        {/* Size & Measurements */}
-        <div className="rounded-2xl border border-gray-100 bg-white shadow-sm overflow-hidden">
-          <div className="flex items-center gap-3 border-b border-gray-100 px-5 py-4 sm:px-6">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#f7ede8] text-[#b87570]">
-              <ScaleIcon className="h-5 w-5" />
-            </span>
-            <h2 className="text-base font-semibold text-gray-900">Size & Measurements</h2>
-          </div>
-
-          <div className="p-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-6">
-              <div className="space-y-2">
-                <label className="block text-sm font-medium text-gray-700">Dress Size</label>
-                <input
-                  type="text"
-                  value={form.customer?.measurements?.size || ''}
-                  onChange={(e) => setForm(prev => ({
-                    ...prev,
-                    customer: {
-                      ...prev.customer,
-                      measurements: {
-                        ...prev.customer?.measurements,
-                        size: e.target.value
-                      }
-                    }
-                  }))}
-                  className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                  placeholder="S, M, L, XL, etc."
-                />
-              </div>
-            </div>
-
-            <div className="space-y-4">
-              <h3 className="text-sm font-semibold text-gray-900">Body Measurements (Optional)</h3>
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4">
-                <div className="space-y-2">
-                  <label className="block text-xs font-medium text-gray-600">Bust (cm)</label>
-                  <input
-                    type="number"
-                    value={form.customer?.measurements?.bust || ''}
-                    onChange={(e) => setForm(prev => ({
-                      ...prev,
-                      customer: {
-                        ...prev.customer,
-                        measurements: {
-                          ...prev.customer?.measurements,
-                          bust: Number(e.target.value) || undefined
-                        }
-                      }
-                    }))}
-                    className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                    placeholder="85"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <label className="block text-xs font-medium text-gray-600">Waist (cm)</label>
-                  <input
-                    type="number"
-                    value={form.customer?.measurements?.waist || ''}
-                    onChange={(e) => setForm(prev => ({
-                      ...prev,
-                      customer: {
-                        ...prev.customer,
-                        measurements: {
-                          ...prev.customer?.measurements,
-                          waist: Number(e.target.value) || undefined
-                        }
-                      }
-                    }))}
-                    className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                    placeholder="65"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <label className="block text-xs font-medium text-gray-600">Hips (cm)</label>
-                  <input
-                    type="number"
-                    value={form.customer?.measurements?.hips || ''}
-                    onChange={(e) => setForm(prev => ({
-                      ...prev,
-                      customer: {
-                        ...prev.customer,
-                        measurements: {
-                          ...prev.customer?.measurements,
-                          hips: Number(e.target.value) || undefined
-                        }
-                      }
-                    }))}
-                    className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                    placeholder="90"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <label className="block text-xs font-medium text-gray-600">Shoulder (cm)</label>
-                  <input
-                    type="number"
-                    value={form.customer?.measurements?.shoulder || ''}
-                    onChange={(e) => setForm(prev => ({
-                      ...prev,
-                      customer: {
-                        ...prev.customer,
-                        measurements: {
-                          ...prev.customer?.measurements,
-                          shoulder: Number(e.target.value) || undefined
-                        }
-                      }
-                    }))}
-                    className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                    placeholder="35"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <label className="block text-xs font-medium text-gray-600">Length (cm)</label>
-                  <input
-                    type="number"
-                    value={form.customer?.measurements?.length || ''}
-                    onChange={(e) => setForm(prev => ({
-                      ...prev,
-                      customer: {
-                        ...prev.customer,
-                        measurements: {
-                          ...prev.customer?.measurements,
-                          length: Number(e.target.value) || undefined
-                        }
-                      }
-                    }))}
-                    className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                    placeholder="150"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Emergency Contact */}
-            <div className="mt-6 pt-6 border-t border-gray-200">
-              <h3 className="text-sm font-semibold text-gray-900 mb-4">Emergency Contact (Optional)</h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <label className="block text-sm font-medium text-gray-700">Contact Name</label>
-                  <input
-                    type="text"
-                    value={form.customer?.emergencyContact?.name || ''}
-                    onChange={(e) => setForm(prev => ({
-                      ...prev,
-                      customer: {
-                        ...prev.customer,
-                        emergencyContact: {
-                          ...prev.customer?.emergencyContact,
-                          name: e.target.value
-                        }
-                      }
-                    }))}
-                    className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                    placeholder="Emergency contact name"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <label className="block text-sm font-medium text-gray-700">Contact Phone</label>
-                  <input
-                    type="tel"
-                    value={form.customer?.emergencyContact?.phone || ''}
-                    onChange={(e) => setForm(prev => ({
-                      ...prev,
-                      customer: {
-                        ...prev.customer,
-                        emergencyContact: {
-                          ...prev.customer?.emergencyContact,
-                          phone: e.target.value
-                        }
-                      }
-                    }))}
-                    className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                    placeholder="Emergency contact phone"
-                  />
-                </div>
-              </div>
-            </div>
-        </div>
-      </div>
-
-        {/* Booking Details */}
-        <div className="rounded-2xl border border-gray-100 bg-white shadow-sm overflow-hidden">
-          <div className="flex items-center gap-3 border-b border-gray-100 px-5 py-4 sm:px-6">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#f7ede8] text-[#b87570]">
-              <CalendarDaysIcon className="h-5 w-5" />
-            </span>
-            <h2 className="text-base font-semibold text-gray-900">Booking Details</h2>
-          </div>
-
-          <div className="p-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="space-y-2">
-                <label className="block text-sm font-medium text-gray-700">Delivery Address</label>
-                <textarea
-                  value={form.deliveryAddress || ''}
-                  onChange={(e) => setForm(prev => ({ ...prev, deliveryAddress: e.target.value }))}
-                  placeholder="If different from customer location"
-                  className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30 resize-none"
-                  rows={3}
-                />
-              </div>
-
-              <div className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <label className="block text-sm font-medium text-gray-700">Rental Duration</label>
-                    <input
-                      type="number"
-                      value={form.rentalDuration || ''}
-                      onChange={(e) => setForm(prev => ({ ...prev, rentalDuration: Number(e.target.value) }))}
-                      min="1"
-                      className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                      placeholder="Days"
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <label className="block text-sm font-medium text-gray-700">Return Deadline</label>
-                    <input
-                      type="date"
-                      value={form.returnDeadline || ''}
-                      onChange={(e) => setForm(prev => ({ ...prev, returnDeadline: e.target.value }))}
-                      className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <label className="block text-sm font-medium text-gray-700">Payment Method</label>
-                  <select
-                    value={form.paymentMethod || 'cash'}
-                    onChange={(e) => setForm(prev => ({ ...prev, paymentMethod: e.target.value as 'cash' | 'online' | 'card' | 'bank_transfer' | 'upi' }))}
-                    className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                  >
-                    <option value="cash">💵 Cash</option>
-                    <option value="online">💳 Online Transfer</option>
-                    <option value="card">💳 Credit/Debit Card</option>
-                    <option value="bank_transfer">🏦 Bank Transfer</option>
-                    <option value="upi">📱 UPI</option>
-                  </select>
-                </div>
-              </div>
-            </div>
-
-            {/* Operational Costs */}
-            <div className="mt-6 pt-6 border-t border-gray-200">
-              <h3 className="text-sm font-semibold text-gray-900 mb-4">Operational Costs</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <label className="block text-sm font-medium text-gray-700">Transport Cost (₹)</label>
-                  <input
-                    type="number"
-                    value={form.items[0]?.transportCost || ''}
-                    onChange={(e) => handleItemChange(0, 'transportCost', Number(e.target.value))}
-                    placeholder="Cost of transportation"
-                    className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <label className="block text-sm font-medium text-gray-700">Dry Cleaning Cost (₹)</label>
-                  <input
-                    type="number"
-                    value={form.items[0]?.dryCleaningCost || ''}
-                    onChange={(e) => handleItemChange(0, 'dryCleaningCost', Number(e.target.value))}
-                    placeholder="Cost of dry cleaning"
-                    className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Special Instructions */}
-            <div className="mt-6">
-              <label className="block text-sm font-medium text-gray-700 mb-2">Special Instructions</label>
-              <textarea
-                value={form.specialInstructions || ''}
-                onChange={(e) => setForm(prev => ({ ...prev, specialInstructions: e.target.value }))}
-                placeholder="Care instructions, delivery preferences, special requests..."
-                className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30 resize-none"
-                rows={3}
+    <div className="mx-auto max-w-4xl space-y-6 pb-4">
+      {/* 1. Customer */}
+      <Card icon={<UserIcon className="h-5 w-5" />} title="1. Customer" subtitle="Naam zaroori hai, baaki optional">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field
+            label="Mobile number"
+            hint={visitorProfileLoading
+              ? 'Visitor details dhoondh rahe hain…'
+              : 'Visitor details mein number hua to naam aur gaon khud bhar jayega'}
+          >
+            <div className="relative">
+              <input
+                type="tel"
+                inputMode="numeric"
+                value={customer.mobile}
+                onChange={(e) => handleMobileChange(e.target.value)}
+                placeholder="98765 43210"
+                className={`${inputClass} ${visitorProfileLoading ? 'pr-10' : ''}`}
               />
-            </div>
-        </div>
-      </div>
-
-        {/* Additional Information */}
-        <div className="rounded-2xl border border-gray-100 bg-white shadow-sm overflow-hidden">
-          <div className="flex items-center gap-3 border-b border-gray-100 px-5 py-4 sm:px-6">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#f7ede8] text-[#b87570]">
-              <InformationCircleIcon className="h-5 w-5" />
-            </span>
-            <h2 className="text-base font-semibold text-gray-900">Additional Information</h2>
-          </div>
-
-          <div className="p-6">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="space-y-2">
-                <label className="block text-sm font-medium text-gray-700">Reference Customer</label>
-          <input 
-            type="text" 
-            value={form.referenceCustomer || ''} 
-            onChange={(e) => setForm(prev => ({ ...prev, referenceCustomer: e.target.value }))} 
-                  className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                  placeholder="Referred by..."
-          />
-        </div>
-      </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-6">
-              <div className="space-y-2">
-                <label className="block text-sm font-medium text-gray-700">Admin Notes</label>
-                <textarea
-                  value={form.adminNotes || ''}
-                  onChange={(e) => setForm(prev => ({ ...prev, adminNotes: e.target.value }))}
-                  placeholder="Internal notes for admin reference"
-                  className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30 resize-none"
-                  rows={4}
+              {visitorProfileLoading && (
+                <span
+                  role="status"
+                  aria-label="Visitor details search in progress"
+                  className="absolute right-3 top-1/2 h-5 w-5 -translate-y-1/2 animate-spin rounded-full border-2 border-gray-200 border-t-[#b87570]"
                 />
-              </div>
-
-              <div className="space-y-2">
-                <label className="block text-sm font-medium text-gray-700">Customer Notes</label>
-                <textarea
-                  value={form.customerNotes || ''}
-                  onChange={(e) => setForm(prev => ({ ...prev, customerNotes: e.target.value }))}
-                  placeholder="Notes from or about the customer"
-                  className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30 resize-none"
-                  rows={4}
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-        {/* Booking Items */}
-        <div className="rounded-2xl border border-gray-100 bg-white shadow-sm overflow-hidden">
-          <div className="flex items-center gap-3 border-b border-gray-100 px-5 py-4 sm:px-6">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#f7ede8] text-[#b87570]">
-              <ShoppingBagIcon className="h-5 w-5" />
-            </span>
-            <h2 className="text-base font-semibold text-gray-900">Dress Items ({form.items.length})</h2>
-            <button
-              onClick={addItem}
-              className="ml-auto inline-flex items-center gap-2 rounded-xl bg-[#b87570] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#a5655f]"
-            >
-              <PlusIcon className="h-4 w-4" />
-              Add Dress
-            </button>
-        </div>
-
-          <div className="p-6">
-            <div className="space-y-6">
-        {form.items.map((item, index) => (
-                <div key={index} className="rounded-xl border border-gray-100 bg-gray-50 p-4 sm:p-5">
-                  <div className="flex justify-between items-center mb-6">
-                    <h3 className="text-base font-semibold text-gray-900">Item {index + 1}</h3>
-              {form.items.length > 1 && (
-                <button
-                  onClick={() => removeItem(index)}
-                        className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-red-600 transition-colors hover:bg-red-50"
-                >
-                        <TrashIcon className="h-4 w-4" />
-                  Remove
-                </button>
+              )}
+              {suggestions.length > 0 && (
+                <div className="absolute z-20 mt-1 max-h-56 w-full overflow-y-auto rounded-xl border border-gray-200 bg-white shadow-lg">
+                  {suggestions.map((c) => (
+                    <button
+                      key={c._id}
+                      type="button"
+                      onClick={() => pickCustomer(c)}
+                      className="block w-full border-b border-gray-50 px-3 py-2.5 text-left text-sm hover:bg-[#f7ede8]/60"
+                    >
+                      <span className="font-medium text-gray-900">{c.name}</span>
+                      <span className="ml-2 text-gray-500">{c.mobile}</span>
+                      {c.location && <span className="ml-2 text-xs text-gray-400">{c.location}</span>}
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
+          </Field>
+          <Field label="Naam *">
+            <input
+              type="text"
+              value={customer.name}
+              onChange={(e) => setCustomer((p) => ({ ...p, name: e.target.value }))}
+              placeholder="Customer ka naam"
+              className={inputClass}
+            />
+          </Field>
+          <Field label="Gaon / Shehar" className="sm:col-span-2">
+            <input
+              type="text"
+              value={customer.location}
+              onChange={(e) => setCustomer((p) => ({ ...p, location: e.target.value }))}
+              placeholder="Jaise: Bhatkhedi"
+              className={inputClass}
+            />
+          </Field>
+        </div>
 
-            <div className="space-y-4">
-              {/* Product Selection */}
-              <div className="relative">
-                <label className="block text-sm font-medium text-gray-700 mb-1">Select Product *</label>
-                <div className="relative mb-2">
-                  <MagnifyingGlassIcon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+        <div className="mt-4">
+          <More title="Aur customer details (size, measurement, photo) — optional">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Dress size">
+                <input type="text" value={customer.size} onChange={(e) => setCustomer((p) => ({ ...p, size: e.target.value }))} placeholder="S, M, L, XL" className={inputClass} />
+              </Field>
+              <Field label="Email">
+                <input type="email" value={customer.email} onChange={(e) => setCustomer((p) => ({ ...p, email: e.target.value }))} className={inputClass} />
+              </Field>
+            </div>
+            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
+              {(['bust', 'waist', 'hips', 'shoulder', 'length'] as const).map((field) => (
+                <Field key={field} label={`${field[0].toUpperCase()}${field.slice(1)} (cm)`}>
                   <input
-                    type="text"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search for products..."
-                    className="w-full rounded-xl border border-gray-200 py-2.5 pl-9 pr-3 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
+                    type="number"
+                    min={0}
+                    value={customer[field] ?? ''}
+                    onChange={(e) => setCustomer((p) => ({ ...p, [field]: e.target.value === '' ? undefined : num(e.target.value) }))}
+                    className={inputClass}
                   />
-                </div>
-                
-                {/* Custom Dropdown */}
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setOpenDropdowns(prev => ({ ...prev, [index]: !prev[index] }))}
-                    className="w-full flex items-center justify-between rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-left text-sm text-gray-900 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30 disabled:cursor-not-allowed disabled:opacity-60"
-                    disabled={loading}
-                  >
-                    <div className="flex items-center gap-2">
-                      {item.dressId ? (
-                        <>
-                          {(() => {
-                            const selectedProduct = dresses.find(d => d._id === item.dressId);
-                            return selectedProduct?.images && selectedProduct.images.length > 0 ? (
-                              <div className="relative w-8 h-8 flex-shrink-0">
-                                <Image
-                                  src={selectedProduct.images[0]}
-                                  alt={selectedProduct.name}
-                                  fill
-                                  className="object-cover rounded"
-                                  onError={() => {}}
-                                />
-                              </div>
-                            ) : null;
-                          })()}
-                          <span>
-                            {(() => {
-                              const selectedProduct = dresses.find(d => d._id === item.dressId);
-                              return selectedProduct 
-                                ? `${selectedProduct.name}${selectedProduct.brand ? ` (${selectedProduct.brand})` : ''} - ₹${selectedProduct.price}`
-                                : 'Select Product';
-                            })()}
-                          </span>
-                        </>
-                      ) : (
-                        <span>-- Select Product --</span>
-                      )}
-                    </div>
-                    <svg
-                      className={`h-5 w-5 transition-transform ${openDropdowns[index] ? 'rotate-180' : ''}`}
-                      xmlns="http://www.w3.org/2000/svg"
-                      viewBox="0 0 20 20"
-                      fill="currentColor"
+                </Field>
+              ))}
+            </div>
+            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Emergency contact naam">
+                <input type="text" value={customer.emergencyName} onChange={(e) => setCustomer((p) => ({ ...p, emergencyName: e.target.value }))} className={inputClass} />
+              </Field>
+              <Field label="Emergency contact number">
+                <input type="tel" value={customer.emergencyPhone} onChange={(e) => setCustomer((p) => ({ ...p, emergencyPhone: e.target.value }))} className={inputClass} />
+              </Field>
+            </div>
+            <div className="mt-4">
+              <span className="mb-1.5 block text-sm font-medium text-gray-800">Customer ki photo</span>
+              <ImageUpload value={customer.image} onChange={(value) => setCustomer((p) => ({ ...p, image: value }))} placeholder="Photo upload karein" />
+            </div>
+          </More>
+        </div>
+      </Card>
+
+      {/* 2. Dresses */}
+      <Card
+        icon={<ShoppingBagIcon className="h-5 w-5" />}
+        title={`2. Dress (${items.length})`}
+        subtitle="Dress chunein, price aur payment likhein"
+        action={
+          <button
+            type="button"
+            onClick={() => setItems((prev) => [...prev, emptyItem()])}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#b87570] px-3.5 py-2.5 text-sm font-semibold text-white hover:bg-[#a5655f]"
+          >
+            <PlusIcon className="h-4 w-4" /> Dress jodein
+          </button>
+        }
+      >
+        <div className="space-y-6">
+          {items.map((item, index) => {
+            const paid = paidOf(item);
+            const pending = pendingOf(item);
+            const extra = extraOf(item);
+            const discount = Math.max(0, item.originalPrice - item.priceAfterBargain);
+            return (
+              <div key={item.key} className="rounded-2xl border border-gray-200 bg-gray-50/60 p-4 sm:p-5">
+                <div className="mb-4 flex items-center justify-between">
+                  <h3 className="font-semibold text-gray-900">Dress {index + 1}</h3>
+                  {items.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setItems((prev) => prev.filter((it) => it.key !== item.key))}
+                      className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50"
                     >
-                      <path fillRule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clipRule="evenodd" />
-                    </svg>
-                  </button>
-                  
-                  {openDropdowns[index] && (
-                    <>
-                      <div
-                        className="fixed inset-0 z-10"
-                        onClick={() => setOpenDropdowns(prev => ({ ...prev, [index]: false }))}
-                      />
-                      <div className="absolute z-20 mt-1 max-h-60 w-full overflow-auto rounded-xl border border-gray-100 bg-white shadow-lg">
-                        {filtered.length === 0 ? (
-                          <div className="px-3 py-2 text-sm text-gray-500">
-                            No products found
-                          </div>
-                        ) : (
-                          filtered.map(d => (
-                            <button
-                              key={d._id}
-                              type="button"
-                              onClick={() => {
-                                handleItemChange(index, 'dressId', d._id);
-                                handleItemChange(index, 'originalPrice', d.price || 0);
-                                handleItemChange(index, 'priceAfterBargain', d.price || 0);
-                                setOpenDropdowns(prev => ({ ...prev, [index]: false }));
-                              }}
-                              className={`w-full flex items-center gap-3 px-3 py-2 text-sm text-left hover:bg-gray-100 ${
-                                item.dressId === d._id ? 'bg-[#f7ede8]' : ''
-                              }`}
-                            >
-                              {d.images && d.images.length > 0 ? (
-                                <div className="relative w-12 h-12 flex-shrink-0">
-                                  <Image
-                                    src={d.images[0]}
-                                    alt={d.name}
-                                    fill
-                                    className="object-cover rounded border border-gray-200"
-                                    onError={() => {}}
-                                  />
-                                </div>
-                              ) : (
-                                <div className="w-12 h-12 flex-shrink-0 bg-gray-200 rounded border border-gray-200 flex items-center justify-center">
-                                  <span className="text-xs text-gray-400">No Image</span>
-                                </div>
-                              )}
-                              <div className="flex-1 min-w-0">
-                                <div className="truncate font-medium text-gray-900">
-                                  {d.name}
-                                  {d.brand && <span className="text-gray-500"> ({d.brand})</span>}
-                                </div>
-                                <div className="text-gray-500">₹{d.price}</div>
-                              </div>
-                            </button>
-                          ))
-                        )}
-                      </div>
-                    </>
+                      <TrashIcon className="h-4 w-4" /> Hatayein
+                    </button>
                   )}
                 </div>
-                
-                {/* Product Image Display (below dropdown) */}
-                {item.dressId && (() => {
-                  const selectedProduct = dresses.find(d => d._id === item.dressId);
-                  return selectedProduct?.images && selectedProduct.images.length > 0 ? (
-                  <div className="mt-2">
-                    <div className="inline-block overflow-hidden rounded-xl border border-gray-200">
-                      <div className="relative w-32 h-32">
-                        <Image
-                            src={selectedProduct.images[0]}
-                            alt="Selected product"
-                          fill
-                          className="object-cover"
-                          onError={() => {}}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                  ) : null;
-                })()}
-              </div>
 
-              {/* Price Fields */}
-              <div className="rounded-xl border border-gray-100 bg-white p-4">
-                <h4 className="mb-4 flex items-center gap-2 text-sm font-semibold text-gray-900">
-                  <TagIcon className="h-4 w-4 text-[#b87570]" />
-                  Pricing Details
-                </h4>
+                <DressPicker value={item.dress} onSelect={(product) => selectDress(item.key, product)} />
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div className="space-y-2">
-                    <label className="block text-sm font-medium text-gray-700">Original Price *</label>
-                    <input
-                      type="number"
-                      value={item.originalPrice || ''}
-                      onChange={(e) => handleItemChange(index, 'originalPrice', Number(e.target.value))}
-                      className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                      placeholder="₹0.00"
-                      required
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <label className="block text-sm font-medium text-gray-700">Dress Price *</label>
-                  <input 
-                    type="number" 
-                    value={item.priceAfterBargain || ''} 
-                    onChange={(e) => handleItemChange(index, 'priceAfterBargain', Number(e.target.value))} 
-                      className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                      placeholder="₹0.00"
-                    required
-                  />
-                </div>
-                  <div className="space-y-2">
-                    <label className="block text-sm font-medium text-gray-700">Discount</label>
-                  <input 
-                    type="number" 
-                      value={item.discount || ''}
-                      readOnly
-                      className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5 text-sm text-gray-700"
-                      placeholder="₹0.00"
-                    />
-                    <p className="text-xs text-gray-500">Auto-calculated</p>
-                </div>
-                </div>
-              </div>
-
-              {/* Payment Fields */}
-              <div className="rounded-xl border border-gray-100 bg-white p-4">
-                <h4 className="mb-4 flex items-center gap-2 text-sm font-semibold text-gray-900">
-                  <CreditCardIcon className="h-4 w-4 text-[#b87570]" />
-                  Payment Information
-                </h4>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <label className="block text-sm font-medium text-gray-700">Booking Amount</label>
-                  <input 
-                    type="number" 
-                      value={item.bookingAmount || ''}
-                      onChange={(e) => handleItemChange(index, 'bookingAmount', Number(e.target.value))}
-                      className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                      placeholder="₹0.00"
-                    />
-                    <p className="text-xs text-gray-500">Initial payment to book</p>
-                </div>
-                  <div className="space-y-2">
-                    <label className="block text-sm font-medium text-gray-700">Security Deposit</label>
-                  <input 
-                    type="number" 
-                    value={item.securityAmount || ''} 
-                    onChange={(e) => handleItemChange(index, 'securityAmount', Number(e.target.value))} 
-                      className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                      placeholder="₹0.00"
-                  />
-                    <p className="text-xs text-gray-500">Refundable deposit</p>
+                {/* Price */}
+                <div className="mt-5 rounded-xl border border-gray-100 bg-white p-4">
+                  <h4 className="mb-3 text-sm font-semibold text-gray-900">Price</h4>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <Field label="Dress ka price" hint="Jo dress ka rate hai">
+                      <MoneyInput
+                        value={item.originalPrice}
+                        onChange={(v) => updateItem(item.key, { originalPrice: v, priceAfterBargain: Math.max(0, v - discount) })}
+                      />
+                    </Field>
+                    <Field label="Discount" hint="Kitna kam kiya">
+                      <MoneyInput
+                        value={discount}
+                        onChange={(v) => updateItem(item.key, { priceAfterBargain: Math.max(0, item.originalPrice - v) })}
+                      />
+                    </Field>
+                    <Field label="Final price *" hint="Discount ke baad customer ko dena hai">
+                      <MoneyInput value={item.priceAfterBargain} onChange={(v) => updateItem(item.key, { priceAfterBargain: v })} />
+                    </Field>
                   </div>
                 </div>
-              </div>
 
-              {/* Booking Timeline & Usage */}
-              <div className="mt-6 rounded-xl border border-gray-100 bg-white p-4">
-                <h4 className="mb-4 flex items-center gap-2 text-sm font-semibold text-gray-900">
-                  <ClockIcon className="h-4 w-4 text-[#b87570]" />
-                  Timeline & Usage
-                </h4>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  <div className="space-y-2">
-                    <label className="block text-sm font-medium text-gray-700">Booking Date *</label>
-                    <input
-                      type="date"
-                      value={item.bookingDate || ''}
-                      onChange={(e) => handleItemChange(index, 'bookingDate', e.target.value)}
-                      className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                      required
-                    />
-                    <p className="text-xs text-gray-500">When the booking was made</p>
-                  </div>
-
-                  <div className="space-y-2">
-                    <label className="block text-sm font-medium text-gray-700">Send Date</label>
-                  <input 
-                    type="date" 
-                    value={item.sendDate || ''} 
-                    onChange={(e) => handleItemChange(index, 'sendDate', e.target.value)} 
-                      className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                  />
-                    <p className="text-xs text-gray-500">When dress was dispatched</p>
-                </div>
-
-                  <div className="space-y-2">
-                    <label className="block text-sm font-medium text-gray-700">Receive Date</label>
-                  <input 
-                    type="date" 
-                    value={item.receiveDate || ''} 
-                    onChange={(e) => handleItemChange(index, 'receiveDate', e.target.value)} 
-                      className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                  />
-                    <p className="text-xs text-gray-500">When dress was returned</p>
-              </div>
-
-                  <div className="space-y-2">
-                    <label className="block text-sm font-medium text-gray-700">Function/Event</label>
-                  <input 
-                    type="text" 
-                    value={item.useDress || ''} 
-                    onChange={(e) => handleItemChange(index, 'useDress', e.target.value)} 
-                      className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                      placeholder="Wedding, Party, etc."
-                  />
-                    <p className="text-xs text-gray-500">Occasion for renting</p>
-                </div>
-
-                  <div className="space-y-2">
-                    <label className="block text-sm font-medium text-gray-700">Event Date</label>
-                    <input 
-                      type="date" 
-                      value={item.useDressDate || ''} 
-                      onChange={(e) => handleItemChange(index, 'useDressDate', e.target.value)} 
-                      className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                    />
-                    <p className="text-xs text-gray-500">When the event occurs</p>
-                  </div>
-
-                  <div className="space-y-2">
-                    <label className="block text-sm font-medium text-gray-700">Time of Day</label>
-                    <select 
-                      value={item.useDressTime || ''} 
-                      onChange={(e) => handleItemChange(index, 'useDressTime', e.target.value)}
-                      className="mt-1 block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
+                {/* Payments */}
+                <div className="mt-4 rounded-xl border border-emerald-100 bg-white p-4">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="flex items-center gap-2 text-sm font-semibold text-gray-900">
+                      <BanknotesIcon className="h-4 w-4 text-emerald-600" /> Payment (jo paisa mila)
+                    </h4>
+                    <span
+                      className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                        item.priceAfterBargain <= 0
+                          ? 'bg-gray-100 text-gray-500'
+                          : pending > 0
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-emerald-100 text-emerald-700'
+                      }`}
                     >
-                      <option value="">Select time</option>
-                      <option value="morning">🌅 Morning</option>
-                      <option value="day">☀️ Day</option>
-                      <option value="evening">🌙 Evening</option>
-                    </select>
-                    <p className="text-xs text-gray-500">Time slot for the event</p>
+                      {item.priceAfterBargain <= 0
+                        ? 'Price likhein'
+                        : pending > 0
+                          ? `Baaki ${inr(pending)}`
+                          : extra > 0
+                            ? `Pura mil gaya (+${inr(extra)} zyada)`
+                            : 'Pura payment mil gaya ✓'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <Field label="Booking amount" hint="Booking karte waqt mila">
+                      <MoneyInput value={item.bookingAmount} onChange={(v) => updateItem(item.key, { bookingAmount: v })} />
+                    </Field>
+                    <Field label="Advance" hint="Dress dene se pehle mila">
+                      <MoneyInput value={item.advance} onChange={(v) => updateItem(item.key, { advance: v })} />
+                    </Field>
+                    <Field label="Baaki payment (Balance)" hint="Baad me jo paisa mila — yahin likhein">
+                      <MoneyInput value={item.finalPayment} onChange={(v) => updateItem(item.key, { finalPayment: v })} />
+                    </Field>
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-gray-50 px-3 py-2.5 text-sm">
+                    <span className="text-gray-600">
+                      Final price <b className="text-gray-900">{inr(item.priceAfterBargain)}</b> · Mila <b className="text-emerald-700">{inr(paid)}</b> · Baaki{' '}
+                      <b className={pending > 0 ? 'text-amber-700' : 'text-emerald-700'}>{inr(pending)}</b>
+                    </span>
+                    {pending > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => updateItem(item.key, { finalPayment: item.finalPayment + pending })}
+                        className="rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-700"
+                      >
+                        Baaki {inr(pending)} mil gaya
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="mt-4 border-t border-gray-100 pt-4">
+                    <Field label="Security deposit (wapas karni hai)" hint="Ye alag hai — ye 'mila hua paisa' ya 'baaki' me nahi judta">
+                      <MoneyInput value={item.securityAmount} onChange={(v) => updateItem(item.key, { securityAmount: v })} />
+                    </Field>
                   </div>
                 </div>
-              </div>
 
-              {/* Additional Costs */}
-              <div className="mt-6 rounded-xl border border-gray-100 bg-white p-4">
-                <div className="mb-3 flex items-center justify-between">
-                  <h4 className="flex items-center gap-2 text-sm font-semibold text-gray-900">
-                    <BanknotesIcon className="h-4 w-4 text-[#b87570]" />
-                    Additional Costs
-                  </h4>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const newCost = { reason: '', amount: 0 };
-                      setForm(prev => ({
-                        ...prev,
-                        items: prev.items.map((item, i) =>
-                          i === index
-                            ? { ...item, additionalCosts: [...(item.additionalCosts || []), newCost] }
-                            : item
-                        )
-                      }));
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#b87570] px-3 py-1.5 text-sm font-semibold text-white transition-colors hover:bg-[#a5655f]"
-                  >
-                    + Add Cost
-                  </button>
-            </div>
+                {/* Dates */}
+                <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Field label="Booking ki tareekh">
+                    <input type="date" value={item.bookingDate} onChange={(e) => updateItem(item.key, { bookingDate: e.target.value })} className={inputClass} />
+                  </Field>
+                  <Field label="Function / Event" hint="Shaadi, sagai, party…">
+                    <input type="text" value={item.useDress} onChange={(e) => updateItem(item.key, { useDress: e.target.value })} placeholder="Wedding" className={inputClass} />
+                  </Field>
+                  <Field label="Function ki tareekh">
+                    <input type="date" value={item.useDressDate} onChange={(e) => updateItem(item.key, { useDressDate: e.target.value })} className={inputClass} />
+                  </Field>
+                  <Field label="Samay">
+                    <select value={item.useDressTime} onChange={(e) => updateItem(item.key, { useDressTime: e.target.value as ItemForm['useDressTime'] })} className={inputClass}>
+                      <option value="">Chunein</option>
+                      <option value="morning">Subah</option>
+                      <option value="day">Din</option>
+                      <option value="evening">Shaam</option>
+                    </select>
+                  </Field>
+                </div>
 
-                {item.additionalCosts && item.additionalCosts.length > 0 && (
-                  <div className="space-y-2">
-                    {item.additionalCosts.map((cost, costIndex) => (
-                      <div key={costIndex} className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          value={cost.reason}
-                          onChange={(e) => {
-                            const newCosts = [...(item.additionalCosts || [])];
-                            newCosts[costIndex].reason = e.target.value;
-                            setForm(prev => ({
-                              ...prev,
-                              items: prev.items.map((item, i) =>
-                                i === index ? { ...item, additionalCosts: newCosts } : item
-                              )
-                            }));
-                          }}
-                          placeholder="Reason for cost"
-                          className="flex-1 rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                        />
-                        <input
-                          type="number"
-                          value={cost.amount || ''}
-                          onChange={(e) => {
-                            const newCosts = [...(item.additionalCosts || [])];
-                            newCosts[costIndex].amount = Number(e.target.value);
-                            setForm(prev => ({
-                              ...prev,
-                              items: prev.items.map((item, i) =>
-                                i === index ? { ...item, additionalCosts: newCosts } : item
-                              )
-                            }));
-                          }}
-                          placeholder="Amount (₹)"
-                          className="w-24 rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-[#b87570] focus:outline-none focus:ring-2 focus:ring-[#b87570]/30"
-                        />
+                <div className="mt-4">
+                  <More title="Delivery, wapsi aur kharche — optional">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <Field label="Dress bheji (send date)">
+                        <input type="date" value={item.sendDate} onChange={(e) => updateItem(item.key, { sendDate: e.target.value })} className={inputClass} />
+                      </Field>
+                      <Field label="Dress wapas aayi (receive date)">
+                        <input type="date" value={item.receiveDate} onChange={(e) => updateItem(item.key, { receiveDate: e.target.value })} className={inputClass} />
+                      </Field>
+                      <Field label="Kaise bheji">
+                        <select value={item.deliveryMethod} onChange={(e) => updateItem(item.key, { deliveryMethod: e.target.value as ItemForm['deliveryMethod'] })} className={inputClass}>
+                          <option value="parcel">Parcel</option>
+                          <option value="bus">Bus</option>
+                          <option value="courier">Courier</option>
+                          <option value="hand_delivery">Haath se</option>
+                          <option value="other">Aur</option>
+                        </select>
+                      </Field>
+                      <Field label="Transport kharcha">
+                        <MoneyInput value={item.transportCost} onChange={(v) => updateItem(item.key, { transportCost: v })} />
+                      </Field>
+                      <Field label="Transport kisne diya">
+                        <select value={item.transportPaidBy} onChange={(e) => updateItem(item.key, { transportPaidBy: e.target.value as ItemForm['transportPaidBy'] })} className={inputClass}>
+                          <option value="business">Humne (business)</option>
+                          <option value="customer">Customer ne</option>
+                        </select>
+                      </Field>
+                      <Field label="Dry clean kharcha">
+                        <MoneyInput value={item.dryCleaningCost} onChange={(v) => updateItem(item.key, { dryCleaningCost: v })} />
+                      </Field>
+                      <Field label="Dress ki halat (wapsi par)">
+                        <select value={item.conditionOnReturn} onChange={(e) => updateItem(item.key, { conditionOnReturn: e.target.value as ItemForm['conditionOnReturn'] })} className={inputClass}>
+                          <option value="excellent">Bahut badhiya</option>
+                          <option value="very_good">Bahut achhi</option>
+                          <option value="good">Achhi</option>
+                          <option value="fair">Theek-thaak</option>
+                          <option value="damaged">Kharab ho gayi</option>
+                          <option value="lost">Kho gayi</option>
+                        </select>
+                      </Field>
+                      <Field label="Repair kharcha">
+                        <MoneyInput value={item.repairCost} onChange={(v) => updateItem(item.key, { repairCost: v })} />
+                      </Field>
+                      {(item.conditionOnReturn === 'damaged' || item.repairCost > 0) && (
+                        <Field label="Kya kharabi hui" className="sm:col-span-2">
+                          <textarea rows={2} value={item.damageDescription} onChange={(e) => updateItem(item.key, { damageDescription: e.target.value })} className={inputClass} />
+                        </Field>
+                      )}
+                    </div>
+
+                    <div className="mt-4">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="text-sm font-medium text-gray-800">Aur kharche</span>
                         <button
                           type="button"
-                          onClick={() => {
-                            const newCosts = (item.additionalCosts || []).filter((_, i) => i !== costIndex);
-                            setForm(prev => ({
-                              ...prev,
-                              items: prev.items.map((item, i) =>
-                                i === index ? { ...item, additionalCosts: newCosts } : item
-                              )
-                            }));
-                          }}
-                          className="rounded-lg p-1.5 text-red-600 transition-colors hover:bg-red-50"
+                          onClick={() => updateItem(item.key, { additionalCosts: [...item.additionalCosts, { reason: '', amount: 0 }] })}
+                          className="text-sm font-medium text-[#b87570] hover:underline"
                         >
-                          <TrashIcon className="h-4 w-4" />
+                          + Kharcha jodein
                         </button>
-          </div>
-        ))}
-                  </div>
-                )}
-              </div>
+                      </div>
+                      {item.additionalCosts.map((cost, costIndex) => (
+                        <div key={costIndex} className="mb-2 flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={cost.reason}
+                            onChange={(e) =>
+                              updateItem(item.key, { additionalCosts: item.additionalCosts.map((c, i) => (i === costIndex ? { ...c, reason: e.target.value } : c)) })
+                            }
+                            placeholder="Kis liye"
+                            className={`${inputClass} flex-1`}
+                          />
+                          <div className="w-28">
+                            <MoneyInput
+                              value={cost.amount}
+                              onChange={(v) =>
+                                updateItem(item.key, { additionalCosts: item.additionalCosts.map((c, i) => (i === costIndex ? { ...c, amount: v } : c)) })
+                              }
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => updateItem(item.key, { additionalCosts: item.additionalCosts.filter((_, i) => i !== costIndex) })}
+                            className="rounded-lg p-2 text-red-600 hover:bg-red-50"
+                            aria-label="Hatayein"
+                          >
+                            <TrashIcon className="h-4 w-4" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <Field label="Is dress ki status">
+                        <select value={item.status} onChange={(e) => updateItem(item.key, { status: e.target.value as ItemForm['status'] })} className={inputClass}>
+                          <option value="booked">Booked</option>
+                          <option value="paid">Paid</option>
+                          <option value="sent">Bheji gayi</option>
+                          <option value="delivered">Pahunch gayi</option>
+                          <option value="in_use">Use me hai</option>
+                          <option value="returned">Wapas aayi</option>
+                          <option value="processing">Saaf ho rahi hai</option>
+                          <option value="completed">Poori ho gayi</option>
+                          <option value="damaged">Kharab</option>
+                          <option value="lost">Kho gayi</option>
+                        </select>
+                      </Field>
+                    </div>
+                  </More>
                 </div>
-                </div>
-          ))}
-        </div>
-        </div>
-      </div>
-
-      {/* Totals Summary */}
-      <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm sm:p-6">
-        <h3 className="mb-4 flex items-center gap-2 text-base font-semibold text-gray-900">
-          <CalculatorIcon className="h-5 w-5 text-[#b87570]" />
-          Booking Summary
-        </h3>
-
-        {/* Payment Summary */}
-        <div className="mb-6">
-          <h4 className="mb-3 text-sm font-semibold text-gray-700">Payment Details</h4>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
-              <label className="block text-sm font-medium text-gray-700 mb-1">Total Booking Amount</label>
-              <div className="text-xl font-bold text-blue-600">₹{totals.totalBookingAmount.toLocaleString()}</div>
-          </div>
-            <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
-              <label className="block text-sm font-medium text-gray-700 mb-1">Security Deposit</label>
-              <div className="text-xl font-bold text-purple-600">₹{totals.totalSecurity.toLocaleString()}</div>
-          </div>
-            <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
-              <label className="block text-sm font-medium text-gray-700 mb-1">Total Paid</label>
-              <div className="text-xl font-bold text-green-600">₹{totals.totalPaid.toLocaleString()}</div>
-          </div>
-            <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
-              <label className="block text-sm font-medium text-gray-700 mb-1">Pending Amount</label>
-              <div className="text-xl font-bold text-yellow-600">₹{totals.totalPending.toLocaleString()}</div>
-              <p className="text-xs text-gray-500 mt-1">Auto-calculated</p>
-            </div>
-          </div>
-        </div>
-
-        {/* Cost Breakdown */}
-        <div className="mb-6">
-          <h4 className="mb-3 text-sm font-semibold text-gray-700">Cost Breakdown</h4>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
-              <label className="block text-sm font-medium text-gray-700 mb-1">Dress Price</label>
-              <div className="text-lg font-bold text-[#633b3b]">₹{totals.totalPrice.toLocaleString()}</div>
-            </div>
-            <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
-              <label className="block text-sm font-medium text-gray-700 mb-1">Transport Costs</label>
-              <div className="text-lg font-bold text-orange-600">₹{totals.totalTransportCost.toLocaleString()}</div>
-            </div>
-            <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
-              <label className="block text-sm font-medium text-gray-700 mb-1">Dry Cleaning</label>
-              <div className="text-lg font-bold text-red-600">₹{totals.totalDryCleaningCost.toLocaleString()}</div>
-            </div>
-            <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
-              <label className="block text-sm font-medium text-gray-700 mb-1">Additional Costs</label>
-              <div className="text-lg font-bold text-pink-600">₹{totals.totalAdditionalCosts.toLocaleString()}</div>
-            </div>
-          </div>
-        </div>
-
-        {/* Operational Costs & Profit */}
-        <div className="mb-6">
-          <h4 className="mb-3 text-sm font-semibold text-gray-700">Operational Costs & Profit</h4>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
-              <label className="block text-sm font-medium text-gray-700 mb-1">Total Operational Cost</label>
-              <div className="text-lg font-bold text-red-600">₹{totals.totalOperationalCost.toLocaleString()}</div>
-            </div>
-            <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
-              <label className="block text-sm font-medium text-gray-700 mb-1">Gross Profit</label>
-              <div className={`text-lg font-bold ${(totals.grossProfit || 0) >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                ₹{totals.grossProfit.toLocaleString()}
               </div>
+            );
+          })}
+        </div>
+      </Card>
+
+      {/* 3. Extra */}
+      <Card icon={<CheckCircleIcon className="h-5 w-5" />} title="3. Baaki jaankari" subtitle="Optional">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field label="Payment kaise mili">
+            <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value as typeof paymentMethod)} className={inputClass}>
+              {PAYMENT_METHODS.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Kisne bataya (reference)">
+            <input type="text" value={referenceCustomer} onChange={(e) => setReferenceCustomer(e.target.value)} placeholder="Jaise: Sonali didi" className={inputClass} />
+          </Field>
+          <Field label="Apne liye note" className="sm:col-span-2">
+            <textarea rows={2} value={adminNotes} onChange={(e) => setAdminNotes(e.target.value)} placeholder="Sirf aapko dikhega" className={inputClass} />
+          </Field>
+        </div>
+        <div className="mt-4">
+          <More title="Aur options (address, status, notes)">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Booking ki status">
+                <select value={status} onChange={(e) => setStatus(e.target.value as BookingStatus)} className={inputClass}>
+                  <option value="active">Chal rahi hai</option>
+                  <option value="completed">Poori ho gayi (payment complete)</option>
+                  <option value="canceled">Cancel</option>
+                </select>
+              </Field>
+              <Field label="Kitne din ke liye">
+                <input type="number" min={1} value={rentalDuration || ''} onChange={(e) => setRentalDuration(num(e.target.value))} className={inputClass} />
+              </Field>
+              <Field label="Wapsi ki last tareekh">
+                <input type="date" value={returnDeadline} onChange={(e) => setReturnDeadline(e.target.value)} className={inputClass} />
+              </Field>
+              <Field label="Delivery address" hint="Agar customer ke gaon se alag ho">
+                <input type="text" value={deliveryAddress} onChange={(e) => setDeliveryAddress(e.target.value)} className={inputClass} />
+              </Field>
+              <Field label="Customer ka note" className="sm:col-span-2">
+                <textarea rows={2} value={customerNotes} onChange={(e) => setCustomerNotes(e.target.value)} className={inputClass} />
+              </Field>
+              <Field label="Khaas instructions" className="sm:col-span-2">
+                <textarea rows={2} value={specialInstructions} onChange={(e) => setSpecialInstructions(e.target.value)} className={inputClass} />
+              </Field>
             </div>
-            <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
-              <label className="block text-sm font-medium text-gray-700 mb-1">Net Profit</label>
-              <div className={`text-lg font-bold ${(totals.netProfit || 0) >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                ₹{totals.netProfit.toLocaleString()}
+          </More>
+        </div>
+      </Card>
+
+      {/* Sticky summary + save */}
+      <div className="sticky bottom-0 z-30 -mx-2 rounded-t-2xl border border-gray-200 bg-white/95 px-4 py-3 shadow-[0_-8px_24px_rgba(0,0,0,0.08)] backdrop-blur sm:mx-0">
+        <div className="mx-auto flex max-w-4xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="grid grid-cols-3 gap-4 text-center sm:flex sm:gap-6 sm:text-left">
+            <div>
+              <div className="text-xs text-gray-500">Total price</div>
+              <div className="font-bold text-gray-900">{inr(totals.price)}</div>
+            </div>
+            <div>
+              <div className="text-xs text-gray-500">Mila</div>
+              <div className="font-bold text-emerald-700">{inr(totals.paid)}</div>
+            </div>
+            <div>
+              <div className="text-xs text-gray-500">Baaki</div>
+              <div className={`font-bold ${totals.pending > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>{inr(totals.pending)}</div>
+            </div>
+            {totals.security > 0 && (
+              <div className="hidden sm:block">
+                <div className="text-xs text-gray-500">Security (alag)</div>
+                <div className="font-bold text-purple-700">{inr(totals.security)}</div>
               </div>
-            </div>
-            <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
-              <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
-              <div className={`text-lg font-bold ${(totals.netProfit || 0) >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                {(totals.netProfit || 0) >= 0 ? 'Profit' : 'Loss'}
-              </div>
-            </div>
+            )}
           </div>
-        </div>
-
-        {/* Profit/Loss Indicator */}
-        <div className="mt-4 rounded-xl bg-[#f7ede8] p-3">
-          <div className="flex items-center justify-between">
-          <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Overall Status</label>
-              <div className={`text-lg font-bold ${totals.netProfit >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                {totals.netProfit >= 0 ? 'Profit' : 'Loss'} of ₹{Math.abs(totals.netProfit).toLocaleString()}
-          </div>
-          </div>
-            <div className={`text-3xl ${totals.netProfit >= 0 ? 'text-green-500' : 'text-red-500'}`}>
-              {totals.netProfit >= 0 ? '📈' : '📉'}
-          </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Complete Payment Section */}
-      {initial._id && initial.status !== 'canceled' && initial.status !== 'completed' && (
-        <div className="rounded-2xl border border-[#f7ede8] bg-[#f7ede8]/50 p-5 shadow-sm sm:p-6">
-          <h3 className="mb-4 flex items-center gap-2 text-base font-semibold text-gray-900">
-            <BanknotesIcon className="h-5 w-5 text-[#b87570]" />
-            Complete Payment
-          </h3>
-
-          {/* Payment Summary */}
-          <div className="mb-4 rounded-xl border border-gray-100 bg-white p-4">
-            <h4 className="mb-3 text-sm font-semibold text-gray-900">Payment Summary</h4>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
-          <div>
-                <span className="text-gray-600">Total Amount:</span>
-                <div className="font-semibold text-gray-900">₹{totals.totalPrice.toLocaleString()}</div>
-          </div>
-          <div>
-                <span className="text-gray-600">Paid So Far:</span>
-                <div className="font-semibold text-blue-600">₹{totals.totalPaid.toLocaleString()}</div>
-          </div>
-          <div>
-                <span className="text-gray-600">Remaining:</span>
-                <div className="font-semibold text-red-600">₹{(totals.totalPrice - totals.totalPaid).toLocaleString()}</div>
-          </div>
-        </div>
-      </div>
-
-          <div className="flex justify-center">
+          <div className="flex gap-2">
             <button
-              onClick={handleCompletePayment}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#b87570] px-6 py-3 text-base font-semibold text-white shadow-sm transition-colors hover:bg-[#a5655f]"
-              title="Mark payment as completed"
+              type="button"
+              onClick={() => window.history.back()}
+              className="rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm font-medium text-gray-700 hover:bg-gray-50"
             >
-              ✅ Mark Payment as Completed
+              Cancel
             </button>
-          </div>
-          <div className="mt-3 text-center text-sm text-gray-600">
-            This will mark the booking payment as fully completed and update all calculations.
-          </div>
-        </div>
-      )}
-
-        {/* Action Buttons */}
-        <div className="rounded-2xl border border-gray-100 bg-white shadow-sm overflow-hidden">
-          <div className="flex items-center gap-3 border-b border-gray-100 px-5 py-4 sm:px-6">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#f7ede8] text-[#b87570]">
-              <CheckCircleIcon className="h-5 w-5" />
-            </span>
-            <h2 className="text-base font-semibold text-gray-900">Actions</h2>
-          </div>
-
-          <div className="p-6">
-            <div className="flex flex-col sm:flex-row gap-4 justify-end">
+            {totals.pending > 0 && (
               <button
                 type="button"
-                onClick={() => window.history.back()}
-                className="inline-flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50"
+                onClick={receiveAllRemaining}
+                className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-700 hover:bg-emerald-100"
               >
-                Cancel
+                Sab baaki mil gaya
               </button>
-        <button 
-          onClick={handleSubmit} 
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#b87570] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#a5655f] disabled:cursor-not-allowed disabled:opacity-60"
-        >
-                {initial._id ? 'Update Booking' : 'Create Booking'}
-        </button>
-            </div>
+            )}
+            <button
+              type="button"
+              onClick={() => save()}
+              disabled={saving}
+              className="flex-1 rounded-xl bg-[#b87570] px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#a5655f] disabled:opacity-60 sm:flex-none"
+            >
+              {saving ? 'Save ho raha hai…' : isEdit ? 'Update karein' : 'Booking banayein'}
+            </button>
           </div>
         </div>
+        {totals.expenses > 0 && <p className="mx-auto mt-1 max-w-4xl text-xs text-gray-400">Kul kharcha (transport, dry clean, repair): {inr(totals.expenses)}</p>}
+      </div>
     </div>
   );
 };
 
 export default BookingForm;
-

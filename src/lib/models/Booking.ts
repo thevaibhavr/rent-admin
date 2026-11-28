@@ -28,7 +28,10 @@ export interface IBookingAdditionalCost {
 
 export interface IBookingItem {
   dressId: Types.ObjectId;
-  priceAfterBargain: number;
+  originalPrice?: number; // listed price of the dress when booked
+  priceAfterBargain: number; // final price after discount
+  discount?: number;
+  bookingDate?: Date;
 
   // Payment tracking
   bookingAmount: number;
@@ -53,7 +56,7 @@ export interface IBookingItem {
   dressImage?: string;
   useDress?: string;
   useDressDate?: Date;
-  useDressTime?: 'morning' | 'evening';
+  useDressTime?: 'morning' | 'day' | 'evening';
 
   // Processing & Quality Check
   dryCleaningCost: number;
@@ -150,7 +153,10 @@ const customerSchema = new Schema({
 
 const bookingItemSchema = new Schema({
   dressId: { type: Schema.Types.ObjectId, ref: 'Product', required: true },
+  originalPrice: { type: Number }, // listed price of the dress when booked (informational)
   priceAfterBargain: { type: Number, required: true },
+  discount: { type: Number, default: 0 }, // originalPrice - priceAfterBargain (informational)
+  bookingDate: { type: Date },
 
   // Payment tracking
   bookingAmount: { type: Number, default: 0 }, // Initial booking payment
@@ -178,7 +184,7 @@ const bookingItemSchema = new Schema({
   dressImage: { type: String },
   useDress: { type: String },
   useDressDate: { type: Date },
-  useDressTime: { type: String, enum: ['morning', 'evening'] },
+  useDressTime: { type: String, enum: ['morning', 'day', 'evening'] },
 
   // Processing & Quality Check
   dryCleaningCost: { type: Number, default: 0 },
@@ -272,79 +278,88 @@ const bookingSchema = new Schema<IBooking>({
   timestamps: true
 });
 
-// Pre-save hook to calculate totals
-bookingSchema.pre('save', function() {
-  if (this.items && this.items.length > 0) {
+/**
+ * Recomputes every derived number on a booking. Used by the pre-save hook and by the
+ * update route (findByIdAndUpdate skips hooks), so both always agree.
+ *
+ * Money rules (unchanged for existing bookings):
+ *   totalPaid = bookingAmount + advance + finalPayment
+ *   pending   = max(0, priceAfterBargain - totalPaid)
+ * Security deposit is refundable and is never part of totalPaid or pending.
+ */
+export function recalculateBooking(booking: IBooking) {
+  if (booking.items && booking.items.length > 0) {
     // Calculate item-level totals
-    this.items.forEach(item => {
-      // Calculate total paid for each item
+    booking.items.forEach(item => {
       item.totalPaid = (item.bookingAmount || 0) + (item.advance || 0) + (item.finalPayment || 0);
+      item.pending = Math.max(0, (item.priceAfterBargain || 0) - item.totalPaid);
 
-      // Calculate total cost for each item (including additional costs)
       const itemAdditionalCosts = item.additionalCosts?.reduce((sum, cost) => sum + (cost.amount || 0), 0) || 0;
       item.totalCost = (item.transportCost || 0) + (item.dryCleaningCost || 0) + (item.repairCost || 0) + itemAdditionalCosts;
 
-      // Calculate profit for each item
       item.profit = item.totalPaid - item.totalCost;
     });
 
     // Calculate booking-level financial summaries
-    this.totalPrice = this.items.reduce((sum, item) => sum + (item.priceAfterBargain || 0), 0);
-    this.totalBookingAmount = this.items.reduce((sum, item) => sum + (item.bookingAmount || 0), 0);
-    this.totalAdvance = this.items.reduce((sum, item) => sum + (item.advance || 0), 0);
-    this.totalFinalPayment = this.items.reduce((sum, item) => sum + (item.finalPayment || 0), 0);
-    this.totalPaid = this.items.reduce((sum, item) => sum + (item.totalPaid || 0), 0);
-    this.totalPending = this.items.reduce((sum, item) => sum + (item.pending || 0), 0);
-    this.totalSecurity = this.items.reduce((sum, item) => sum + (item.securityAmount || 0), 0);
+    booking.totalPrice = booking.items.reduce((sum, item) => sum + (item.priceAfterBargain || 0), 0);
+    booking.totalBookingAmount = booking.items.reduce((sum, item) => sum + (item.bookingAmount || 0), 0);
+    booking.totalAdvance = booking.items.reduce((sum, item) => sum + (item.advance || 0), 0);
+    booking.totalFinalPayment = booking.items.reduce((sum, item) => sum + (item.finalPayment || 0), 0);
+    booking.totalPaid = booking.items.reduce((sum, item) => sum + (item.totalPaid || 0), 0);
+    booking.totalPending = booking.items.reduce((sum, item) => sum + (item.pending || 0), 0);
+    booking.totalSecurity = booking.items.reduce((sum, item) => sum + (item.securityAmount || 0), 0);
 
     // Calculate operational costs
-    this.totalTransportCost = this.items.reduce((sum, item) => sum + (item.transportCost || 0), 0);
-    this.totalDryCleaningCost = this.items.reduce((sum, item) => sum + (item.dryCleaningCost || 0), 0);
-    this.totalRepairCost = this.items.reduce((sum, item) => sum + (item.repairCost || 0), 0);
-    // Calculate total additional costs
-    const totalAdditionalCosts = this.items.reduce((sum, item) => {
+    booking.totalTransportCost = booking.items.reduce((sum, item) => sum + (item.transportCost || 0), 0);
+    booking.totalDryCleaningCost = booking.items.reduce((sum, item) => sum + (item.dryCleaningCost || 0), 0);
+    booking.totalRepairCost = booking.items.reduce((sum, item) => sum + (item.repairCost || 0), 0);
+    const totalAdditionalCosts = booking.items.reduce((sum, item) => {
       return sum + (item.additionalCosts?.reduce((costSum, cost) => costSum + (cost.amount || 0), 0) || 0);
     }, 0);
-    this.totalOperationalCost = this.totalTransportCost + this.totalDryCleaningCost + this.totalRepairCost + totalAdditionalCosts;
+    booking.totalOperationalCost = booking.totalTransportCost + booking.totalDryCleaningCost + booking.totalRepairCost + totalAdditionalCosts;
 
     // Calculate profits
-    this.grossProfit = this.totalPaid - this.totalPrice;
-    this.netProfit = this.grossProfit - this.totalOperationalCost;
+    booking.grossProfit = booking.totalPaid - booking.totalPrice;
+    booking.netProfit = booking.grossProfit - booking.totalOperationalCost;
 
     // Determine workflow stage based on item statuses
-    const itemStatuses = this.items.map(item => item.status);
+    const itemStatuses = booking.items.map(item => item.status);
     if (itemStatuses.every(status => status === 'completed')) {
-      this.workflowStage = 'completed';
+      booking.workflowStage = 'completed';
     } else if (itemStatuses.some(status => status === 'processing')) {
-      this.workflowStage = 'processing';
+      booking.workflowStage = 'processing';
     } else if (itemStatuses.some(status => status === 'returned')) {
-      this.workflowStage = 'return';
+      booking.workflowStage = 'return';
     } else if (itemStatuses.some(status => status === 'in_use')) {
-      this.workflowStage = 'usage';
+      booking.workflowStage = 'usage';
     } else if (itemStatuses.some(status => status === 'delivered')) {
-      this.workflowStage = 'delivery';
+      booking.workflowStage = 'delivery';
     } else if (itemStatuses.some(status => status === 'sent')) {
-      this.workflowStage = 'delivery';
+      booking.workflowStage = 'delivery';
     } else if (itemStatuses.some(status => status === 'paid')) {
-      this.workflowStage = 'payment';
+      booking.workflowStage = 'payment';
     } else {
-      this.workflowStage = 'booking';
+      booking.workflowStage = 'booking';
     }
-
-  } else if (this.priceAfterBargain) {
+  } else if (booking.priceAfterBargain) {
     // Legacy single-item support
-    this.totalPrice = this.priceAfterBargain || 0;
-    this.totalAdvance = this.advance || 0;
-    this.totalPending = this.pending || 0;
-    this.totalSecurity = this.securityAmount || 0;
+    booking.totalPrice = booking.priceAfterBargain || 0;
+    booking.totalAdvance = booking.advance || 0;
+    booking.totalPending = booking.pending || 0;
+    booking.totalSecurity = booking.securityAmount || 0;
 
     // For completed bookings, calculate total paid
-    if (this.status === 'completed') {
-      this.totalPaid = this.totalAdvance;
-      this.grossProfit = this.totalPaid - this.totalPrice;
-      this.netProfit = this.grossProfit - this.totalOperationalCost;
+    if (booking.status === 'completed') {
+      booking.totalPaid = booking.totalAdvance;
+      booking.grossProfit = booking.totalPaid - booking.totalPrice;
+      booking.netProfit = booking.grossProfit - booking.totalOperationalCost;
     }
   }
+}
+
+// Pre-save hook to calculate totals
+bookingSchema.pre('save', function() {
+  recalculateBooking(this as unknown as IBooking);
 });
 
 const Booking: Model<IBooking> = mongoose.models.Booking || mongoose.model<IBooking>('Booking', bookingSchema);
