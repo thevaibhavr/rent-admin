@@ -301,7 +301,17 @@ const DressPicker: React.FC<{ value?: DressInfo; onSelect: (product: Product) =>
           </div>
           <div className="max-h-72 overflow-y-auto">
             {loading ? (
-              <div className="p-4 text-center text-sm text-gray-500">Dhoondh rahe hain…</div>
+              <div
+                className="flex items-center justify-center gap-2 p-4 text-sm text-gray-500"
+                role="status"
+                aria-live="polite"
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-4 w-4 animate-spin rounded-full border-2 border-[#b87570]/30 border-t-[#b87570]"
+                />
+                Dhoondh rahe hain…
+              </div>
             ) : results.length === 0 ? (
               <div className="p-4 text-center text-sm text-gray-500">Koi dress nahi mili</div>
             ) : (

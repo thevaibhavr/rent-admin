@@ -42,6 +42,7 @@ interface Props {
 
 const BookingsCalendar: React.FC<Props> = ({ onRefresh }) => {
   const [bookings, setBookings] = useState<Booking[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
   const [selected, setSelected] = useState<Booking | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [view, setView] = useState<'month' | 'week' | 'day'>('month');
@@ -51,12 +52,15 @@ const BookingsCalendar: React.FC<Props> = ({ onRefresh }) => {
   const [cancelReason, setCancelReason] = useState('');
 
   const fetchBookings = async () => {
+    setIsLoading(true);
     try {
       const res = await apiService.getBookings();
       console.log('Fetched bookings:', res);
       setBookings(res.bookings || []);
     } catch (err) {
       console.error('Error fetching bookings:', err);
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -545,27 +549,37 @@ const BookingsCalendar: React.FC<Props> = ({ onRefresh }) => {
               z-index: 9998 !important;
             }
           `}</style>
-          <Calendar
-            localizer={localizer}
-            events={events}
-            startAccessor="start"
-            endAccessor="end"
-            style={{ height: 600 }}
-            onSelectEvent={handleSelectEvent}
-            view={view}
-            onView={(newView: View) => {
-              if (newView === 'month' || newView === 'week' || newView === 'day') {
-                setView(newView);
-              }
-            }}
-            date={date}
-            onNavigate={(newDate: Date) => setDate(newDate)}
-            popup
-            defaultView="month"
-            views={['month', 'week', 'day']}
-            formats={{
-              eventTimeRangeFormat: () => '', // Remove time display from events
-            }}
+          {isLoading ? (
+            <div
+              className="flex h-[600px] flex-col items-center justify-center gap-3"
+              role="status"
+              aria-live="polite"
+            >
+              <span className="h-10 w-10 animate-spin rounded-full border-4 border-[#b87570]/30 border-t-[#b87570]" />
+              <span className="text-sm text-gray-500">Loading bookings...</span>
+            </div>
+          ) : (
+            <Calendar
+              localizer={localizer}
+              events={events}
+              startAccessor="start"
+              endAccessor="end"
+              style={{ height: 600 }}
+              onSelectEvent={handleSelectEvent}
+              view={view}
+              onView={(newView: View) => {
+                if (newView === 'month' || newView === 'week' || newView === 'day') {
+                  setView(newView);
+                }
+              }}
+              date={date}
+              onNavigate={(newDate: Date) => setDate(newDate)}
+              popup
+              defaultView="month"
+              views={['month', 'week', 'day']}
+              formats={{
+                eventTimeRangeFormat: () => '', // Remove time display from events
+              }}
               components={{
               event: (props: React.HTMLAttributes<HTMLDivElement> & { event: Event }) => {
                 const event = props.event as unknown as CalendarEvent;
@@ -693,6 +707,7 @@ const BookingsCalendar: React.FC<Props> = ({ onRefresh }) => {
               }
             }}
           />
+          )}
         </div>
       </div>
 
