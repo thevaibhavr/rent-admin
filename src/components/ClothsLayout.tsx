@@ -14,6 +14,7 @@ import {
   SparklesIcon,
   CalendarIcon,
   ChartBarIcon,
+  Cog6ToothIcon,
   Bars3Icon,
   XMarkIcon,
   UserCircleIcon,
@@ -69,6 +70,10 @@ const clothsNavigationGroups = [
   {
     name: 'Insights',
     items: [{ name: 'User Analytics', href: '/analytics', icon: ChartBarIcon }],
+  },
+  {
+    name: 'Settings',
+    items: [{ name: 'Cache Settings', href: '/settings/cache', icon: Cog6ToothIcon }],
   },
 ];
 

@@ -43,6 +43,10 @@ export interface Occasion {
   updatedAt: string;
 }
 
+export interface CatalogCacheSettings {
+  durationMinutes: number;
+}
+
 export interface Merchant {
   _id: string;
   name: string;

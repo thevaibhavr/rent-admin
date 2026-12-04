@@ -2,12 +2,12 @@
 
 Active admin dashboard for Rent The Moment (replaces the deprecated `rent-moment-admin`). Next.js 15 (App Router) + React 19 + TypeScript (strict), Tailwind CSS 4 (PostCSS-based, no `tailwind.config`). Forms with react-hook-form + zod; UI from Headless UI, Heroicons, lucide-react; charts via recharts; bookings calendar via react-big-calendar. Package name is `cloth-admin`; README is stale (says Next 14, lists existing pages as "Coming Soon").
 
-**This app hosts the platform's admin/authed REST API** under `src/app/api/**` (moved here from the deprecated `rent-moment-admin`; originally ported from the retired Express `rent-moment-backend`): auth, users, merchants, customers, products, categories, supercategories, orders, bookings, upload (base64 → Cloudinary), beauty-products, and a generic `[categoryType]` handler serving the 8 legacy clone-category paths (`winter-categories`, `summer-categories`, … mapped in `src/lib/categoryTypes.ts`). Route handlers connect directly to MongoDB via Mongoose.
+**This app hosts the platform's admin/authed REST API** under `src/app/api/**` (moved here from the deprecated `rent-moment-admin`; originally ported from the retired Express `rent-moment-backend`): auth, users, merchants, customers, products, categories, supercategories, orders, bookings, catalog cache settings, upload (base64 → Cloudinary), beauty-products, and a generic `[categoryType]` handler serving the 8 legacy clone-category paths (`winter-categories`, `summer-categories`, … mapped in `src/lib/categoryTypes.ts`). Route handlers connect directly to MongoDB via Mongoose.
 
 ## Server layer (`src/lib/`)
 
 - `db.ts` — cached global mongoose connection (`connectDB()`), requires `MONGODB_URI` (no fallback).
-- `models/*.ts` — all 17 Mongoose models (mongoose 9; `mongoose.models.X ||` hot-reload guard). **Duplicated** in `rent-moment-frontend/src/lib/models/` (`Product`, `Category`, `Order`, `Merchant`) — schema changes must be applied in both repos.
+- `models/*.ts` — all 18 Mongoose models (mongoose 9; `mongoose.models.X ||` hot-reload guard). `CatalogCacheSetting` is shared with the storefront so the admin-configured catalog cache duration is available to public API routes.
 - `auth.ts` — `signToken`, `requireAuth`, `requireAdmin`, `optionalAuth` (JWT Bearer; requires `JWT_SECRET`, throws if unset). The legacy `beautyAdmin` no-token backdoor was **deliberately not ported** — all writes require a real admin token.
 - `apiResponse.ts` — `ok`/`fail`/`serverError` keeping the legacy `{ success, data|message, errors? }` envelope byte-compatible.
 - `cloudinary.ts` — `uploadImage`/`deleteImage`/`uploadMultipleImages`.
@@ -21,10 +21,11 @@ Active admin dashboard for Rent The Moment (replaces the deprecated `rent-moment
 
 ## Structure (`src/`)
 
-- `app/` — flat App Router routes, one `'use client'` `page.tsx` per feature: dashboard (`/`), `login`, `users`, `customers`, `merchants`, `products`, `categories`, `orders`, `highlighted`, `bookings` (+ `bookings/add`, `bookings/view`), visitor profiles (`/visitor-profiles`, `/visitor-profiles/[visitorId]`), the high-intent lead list (`/highly-interested`), and beauty vertical: `beauty`, `beauty-categories`, `beauty-products`.
+- `app/` — flat App Router routes, one `'use client'` `page.tsx` per feature: dashboard (`/`), `login`, `users`, `customers`, `merchants`, `products`, `categories`, `orders`, `highlighted`, `bookings` (+ `bookings/add`, `bookings/view`), visitor profiles (`/visitor-profiles`, `/visitor-profiles/[visitorId]`), the high-intent lead list (`/highly-interested`), catalog cache settings (`/settings/cache`), and beauty vertical: `beauty`, `beauty-categories`, `beauty-products`.
 - `/highly-interested` filters all-time 7+ distinct-dress visitors by latest dress activity (IST date ranges), sorts by recency/interest, and can filter by message-button click counts. The tracked count records opening the prefilled WhatsApp link, not proof the message was sent.
 - `/visitor-profiles` supports New/Existing filters alongside activity filters. Existing means a stored analytics event occurred on an IST calendar date after profile registration; missing historical events cannot be reconstructed.
 - `/highlighted` supports drag-and-drop ordering; highlighted products are manually pinned ahead of personalized products in the storefront's Trending Outfits list.
+- `/settings/cache` controls the storefront catalog API cache duration (default 6 hours; adjustable from 1 minute to 7 days).
 - `components/` — `Layout.tsx`, `ClothsLayout.tsx`, `BeautyLayout.tsx` (sidebar shells per vertical), `ProtectedRoute.tsx` (client-side auth gate — wrap every authed page), `BookingForm`, `BookingsCalendar`, `HighlightedProducts`, `ImageUpload`, `MultiImageUpload`.
 - `contexts/AuthContext.tsx` — auth provider + `useAuth`.
 - `services/api.ts` — single axios `ApiService` class (singleton `apiService`, ~90 methods across auth, products, categories, orders, users, merchants, customers, bookings, highlighted, supercategories, beauty/routine/winter/summer/cloth/woman-care categories).

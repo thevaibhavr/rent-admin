@@ -5,6 +5,7 @@ import {
   User,
   Category,
   Occasion,
+  CatalogCacheSettings,
   Product,
   Order,
   DashboardStats,
@@ -246,6 +247,17 @@ class ApiService {
   async getCategory(id: string): Promise<Category> {
     const response: AxiosResponse<ApiResponse<{ category: Category }>> = await this.api.get(`/categories/${id}`);
     return response.data.data!.category;
+  }
+
+  async getCatalogCacheSettings(): Promise<CatalogCacheSettings> {
+    const response: AxiosResponse<ApiResponse<CatalogCacheSettings>> = await this.api.get('/settings/catalog-cache');
+    return response.data.data!;
+  }
+
+  async updateCatalogCacheSettings(durationMinutes: number): Promise<CatalogCacheSettings> {
+    const response: AxiosResponse<ApiResponse<CatalogCacheSettings>> =
+      await this.api.put('/settings/catalog-cache', { durationMinutes });
+    return response.data.data!;
   }
 
   async createCategory(data: CreateCategoryData): Promise<Category> {
