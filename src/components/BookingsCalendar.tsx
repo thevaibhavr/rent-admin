@@ -20,6 +20,7 @@ interface CalendarEvent {
   resource: Booking;
   itemIndex?: number;
   dressImage?: string;
+  dressName?: string;
   eventType?: 'use' | 'send' | 'receive';
   allDay?: boolean;
 }
@@ -117,12 +118,19 @@ const BookingsCalendar: React.FC<Props> = ({ onRefresh }) => {
       resource: booking,
           itemIndex: itemIndex,
           dressImage: dressImage,
+      dressName,
       allDay: true
         });
       });
     }
     // Note: Legacy single-item bookings are skipped - only show items with useDressDate
   });
+
+  events.sort((a, b) =>
+    a.start.getTime() - b.start.getTime() ||
+    a.title.localeCompare(b.title) ||
+    a.id.localeCompare(b.id)
+  );
 
   const handleSelectEvent = (event: Event | CalendarEvent) => {
     const calendarEvent = event as unknown as CalendarEvent;
@@ -205,7 +213,7 @@ const BookingsCalendar: React.FC<Props> = ({ onRefresh }) => {
   return (
     <div className="space-y-4">
       <div className="overflow-hidden rounded-2xl border border-gray-100 bg-white">
-        <div className="p-4">
+        <div className="overflow-x-auto p-3 sm:p-4">
           <style jsx global>{`
             .rbc-event {
               background-color: transparent !important;
@@ -548,7 +556,253 @@ const BookingsCalendar: React.FC<Props> = ({ onRefresh }) => {
               background-color: rgba(0, 0, 0, 0.5) !important;
               z-index: 9998 !important;
             }
+            .rbc-toolbar {
+              display: flex !important;
+              flex-wrap: wrap !important;
+              gap: 12px !important;
+              margin-bottom: 16px !important;
+              align-items: center !important;
+            }
+            .rbc-toolbar-label {
+              color: #1f2937 !important;
+              font-size: 1.125rem !important;
+              font-weight: 700 !important;
+            }
+            .rbc-toolbar .rbc-btn-group {
+              display: inline-flex !important;
+              gap: 3px !important;
+              padding: 4px !important;
+              border: 1px solid #e5e7eb !important;
+              border-radius: 12px !important;
+              background: #f9fafb !important;
+            }
+            .rbc-toolbar .rbc-btn-group button {
+              border: 0 !important;
+              border-radius: 8px !important;
+              padding: 7px 11px !important;
+              color: #4b5563 !important;
+              background: transparent !important;
+              font-size: 0.8125rem !important;
+              font-weight: 600 !important;
+            }
+            .rbc-toolbar .rbc-btn-group button:hover {
+              color: #633b3b !important;
+              background: #f7ede8 !important;
+            }
+            .rbc-toolbar .rbc-btn-group button.rbc-active {
+              color: #fff !important;
+              background: #8f5550 !important;
+              box-shadow: none !important;
+            }
+            .rbc-month-view .rbc-events-container {
+              display: block !important;
+            }
+            .rbc-month-row {
+              min-height: 0 !important;
+            }
+            .rbc-row-content-scrollable .rbc-row-content-scroll-container {
+              overflow-y: auto !important;
+              scrollbar-width: thin !important;
+              scrollbar-color: #d6b3ae transparent !important;
+            }
+            .rbc-row-content-scrollable .rbc-row-content-scroll-container::-webkit-scrollbar {
+              display: block !important;
+              width: 6px !important;
+            }
+            .rbc-row-content-scrollable .rbc-row-content-scroll-container::-webkit-scrollbar-thumb {
+              border-radius: 999px !important;
+              background: #d6b3ae !important;
+            }
+            .rbc-month-view .rbc-event,
+            .rbc-time-view .rbc-event {
+              width: calc(100% - 6px) !important;
+              max-width: calc(100% - 6px) !important;
+              height: auto !important;
+              min-height: 46px !important;
+              max-height: none !important;
+              margin: 3px !important;
+              padding: 0 !important;
+              border: 0 !important;
+              border-radius: 11px !important;
+              background: transparent !important;
+              overflow: visible !important;
+            }
+            .rbc-month-view .rbc-event-content,
+            .rbc-time-view .rbc-event-content {
+              display: block !important;
+              width: 100% !important;
+              height: auto !important;
+              min-width: 0 !important;
+              min-height: 46px !important;
+              padding: 0 !important;
+              overflow: visible !important;
+              white-space: normal !important;
+            }
+            .booking-calendar-event {
+              display: flex !important;
+              width: 100% !important;
+              min-height: 46px !important;
+              height: auto !important;
+              align-items: center !important;
+              justify-content: flex-start !important;
+              gap: 7px !important;
+              padding: 5px !important;
+              overflow: hidden !important;
+              border: 1px solid #f1e7e4 !important;
+              border-radius: 10px !important;
+              color: #1f2937 !important;
+              text-align: left !important;
+              white-space: normal !important;
+              cursor: pointer !important;
+              transition: border-color 150ms ease, box-shadow 150ms ease, transform 150ms ease !important;
+            }
+            .booking-calendar-event:hover,
+            .booking-calendar-event:focus-visible {
+              border-color: #b87570 !important;
+              box-shadow: 0 3px 10px rgba(99, 59, 59, 0.12) !important;
+              outline: none !important;
+              transform: translateY(-1px);
+            }
+            .booking-event-paid {
+              background: #f0fdf4 !important;
+              border-color: #bbf7d0 !important;
+            }
+            .booking-event-pending {
+              background: #fffaf3 !important;
+            }
+            .booking-event-canceled {
+              background: #fff1f2 !important;
+              border-color: #fecdd3 !important;
+              opacity: 0.78;
+            }
+            .booking-event-photo {
+              position: relative !important;
+              display: block !important;
+              width: 34px !important;
+              min-width: 34px !important;
+              height: 38px !important;
+              overflow: hidden !important;
+              border-radius: 7px !important;
+              background: #f1e5e1 !important;
+              flex: 0 0 34px !important;
+            }
+            .booking-event-placeholder {
+              display: flex !important;
+              width: 100% !important;
+              height: 100% !important;
+              align-items: center !important;
+              justify-content: center !important;
+              color: #8f5550 !important;
+              font-size: 8px !important;
+              font-weight: 700 !important;
+            }
+            .rbc-event-content .booking-event-image,
+            .rbc-overlay .booking-event-image {
+              position: absolute !important;
+              inset: 0 !important;
+              display: block !important;
+              width: 100% !important;
+              min-width: 0 !important;
+              max-width: none !important;
+              height: 100% !important;
+              min-height: 0 !important;
+              max-height: none !important;
+              border: 0 !important;
+              border-radius: 7px !important;
+              object-fit: cover !important;
+              box-shadow: none !important;
+            }
+            .booking-event-info {
+              display: block !important;
+              min-width: 0 !important;
+              flex: 1 1 auto !important;
+              line-height: 1.2 !important;
+            }
+            .booking-event-dress,
+            .booking-event-customer {
+              display: block !important;
+              overflow: hidden !important;
+              text-overflow: ellipsis !important;
+              white-space: nowrap !important;
+            }
+            .booking-event-dress {
+              color: #292524 !important;
+              font-size: 10px !important;
+              font-weight: 700 !important;
+            }
+            .booking-event-meta {
+              display: flex !important;
+              min-width: 0 !important;
+              align-items: center !important;
+              justify-content: space-between !important;
+              gap: 3px !important;
+              margin-top: 3px !important;
+            }
+            .booking-event-customer {
+              min-width: 0 !important;
+              color: #78716c !important;
+              font-size: 9px !important;
+            }
+            .booking-event-status {
+              flex: 0 0 auto !important;
+              max-width: 65% !important;
+              overflow: hidden !important;
+              text-overflow: ellipsis !important;
+              white-space: nowrap !important;
+              font-size: 8px !important;
+              font-weight: 700 !important;
+            }
+            .rbc-overlay .rbc-event {
+              width: 100% !important;
+              max-width: 100% !important;
+              min-height: 52px !important;
+              margin: 0 0 7px !important;
+            }
+            .rbc-overlay .booking-calendar-event {
+              min-height: 52px !important;
+              gap: 10px !important;
+              padding: 7px !important;
+            }
+            .rbc-overlay .booking-event-photo {
+              width: 42px !important;
+              min-width: 42px !important;
+              height: 46px !important;
+              flex-basis: 42px !important;
+            }
+            .rbc-overlay .booking-event-dress {
+              font-size: 13px !important;
+            }
+            .rbc-overlay .booking-event-customer {
+              font-size: 11px !important;
+            }
+            .rbc-overlay .booking-event-status {
+              font-size: 10px !important;
+            }
+            .rbc-overlay-event .rbc-event-content::after {
+              content: none !important;
+            }
+            @media (max-width: 639px) {
+              .rbc-calendar {
+                min-width: 720px !important;
+              }
+              .rbc-toolbar {
+                justify-content: center !important;
+              }
+              .rbc-toolbar-label {
+                order: -1 !important;
+                width: 100% !important;
+                text-align: center !important;
+              }
+            }
           `}</style>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-gray-500">Details ke liye booking par click karein; ek date par zyada bookings ho to us date ke andar scroll karein.</p>
+            <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-gray-600" aria-label="Booking status legend">
+              <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />Paid</span>
+              <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-amber-400" />Payment due</span>
+              <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-rose-400" />Canceled</span>
+            </div>
+          </div>
           {isLoading ? (
             <div
               className="flex h-[600px] flex-col items-center justify-center gap-3"
@@ -564,7 +818,7 @@ const BookingsCalendar: React.FC<Props> = ({ onRefresh }) => {
               events={events}
               startAccessor="start"
               endAccessor="end"
-              style={{ height: 600 }}
+              style={{ height: view === 'month' ? 780 : 600 }}
               onSelectEvent={handleSelectEvent}
               view={view}
               onView={(newView: View) => {
@@ -574,7 +828,7 @@ const BookingsCalendar: React.FC<Props> = ({ onRefresh }) => {
               }}
               date={date}
               onNavigate={(newDate: Date) => setDate(newDate)}
-              popup
+              showAllEvents
               defaultView="month"
               views={['month', 'week', 'day']}
               formats={{
@@ -589,121 +843,92 @@ const BookingsCalendar: React.FC<Props> = ({ onRefresh }) => {
                 
                 const isCanceled = event.resource.status === 'canceled';
                 const isCompleted = event.resource.status === 'completed';
-                
-                // Get dress image from event
-                const dressImage = event.dressImage;
-                
-                // Get customer name for tooltip
+                const item = event.itemIndex !== undefined
+                  ? event.resource.items?.[event.itemIndex]
+                  : undefined;
+                const paidAmount = item
+                  ? (item.bookingAmount || 0) + (item.advance || 0) + (item.finalPayment || 0)
+                  : 0;
+                const itemPrice = item?.priceAfterBargain || 0;
+                const isPaymentComplete = Boolean(
+                  item &&
+                  itemPrice > 0 &&
+                  paidAmount >= itemPrice
+                );
+                const showGreenCheck = isCompleted || (!isCanceled && isPaymentComplete);
                 const customerName = event.resource.customer?.name || 'Customer';
-                
-                // Get dress name for tooltip
-                let dressName = 'Dress';
-                if (event.itemIndex !== undefined && event.resource.items && event.resource.items[event.itemIndex]) {
-                  const item = event.resource.items[event.itemIndex];
-                  if (typeof item.dressId === 'object' && item.dressId?.name) {
-                    dressName = item.dressId.name;
-                  }
-                } else if (typeof (event.resource as unknown as { dressId?: { name?: string } }).dressId === 'object') {
-                  dressName = (event.resource as unknown as { dressId?: { name?: string } }).dressId?.name || 'Dress';
-                }
-                
-                        // Get use dress info for tooltip
+                const dressName = event.dressName || 'Dress';
                 let useDateInfo = '';
-                if (event.itemIndex !== undefined && event.resource.items && event.resource.items[event.itemIndex]) {
-                  const item = event.resource.items[event.itemIndex];
-                  if (item.useDressDate) {
-                    const useDate = new Date(item.useDressDate);
-                    useDateInfo = `Use Date: ${format(useDate, 'MMM d, yyyy')}`;
-                    if (item.useDressTime) {
-                      useDateInfo += ` (${item.useDressTime})`;
-                    }
+                if (item?.useDressDate) {
+                  const useDate = new Date(item.useDressDate);
+                  useDateInfo = `Use Date: ${format(useDate, 'MMM d, yyyy')}`;
+                  if (item.useDressTime) {
+                    useDateInfo += ` (${item.useDressTime})`;
                   }
                 }
-                
+                const paymentStatus = isCanceled
+                  ? 'Canceled'
+                  : isCompleted
+                    ? 'Completed'
+                    : isPaymentComplete
+                      ? 'Paid'
+                      : itemPrice > 0
+                        ? `Due ₹${Math.max(0, itemPrice - paidAmount).toLocaleString('en-IN')}`
+                        : 'Payment pending';
                 const tooltip = [
                   `${customerName} - ${dressName}`,
                   useDateInfo || `Send: ${format(event.start, 'MMM d, yyyy')}`,
                   !useDateInfo && `Return: ${format(event.end, 'MMM d, yyyy')}`,
-                  isCanceled ? 'Status: Canceled' : isCompleted ? 'Status: Completed' : 'Status: Active'
+                  `Status: ${paymentStatus}`
                 ].filter(Boolean).join('\n');
                 
                 return (
-                  <div 
+                  <div
                     title={tooltip}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${dressName}, booked by ${customerName}. ${paymentStatus}. Open booking details.`}
                     onClick={(e: React.MouseEvent) => {
                       e.stopPropagation();
                       handleSelectEvent(event);
                     }}
-                    className={`rbc-event-content cursor-pointer overflow-hidden ${isCanceled ? 'opacity-60' : ''} ${isCompleted ? 'ring-2 ring-emerald-500 ring-offset-2' : ''} hover:ring-2 hover:ring-[#b87570] hover:ring-offset-2 transition-all`}
-                    style={{ 
-                      height: '100%', 
-                      width: '100%',
-                      borderRadius: '50%',
-                      flexShrink: 0,
-                      padding: 0,
-                      margin: 0
+                    onKeyDown={(e: React.KeyboardEvent) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleSelectEvent(event);
+                      }
                     }}
+                    className={`rbc-event-content booking-calendar-event ${isCanceled ? 'booking-event-canceled' : showGreenCheck ? 'booking-event-paid' : 'booking-event-pending'}`}
                   >
-                    {dressImage ? (
-                      <div className="relative w-full h-full" style={{ borderRadius: '50%', overflow: 'hidden' }}>
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={dressImage}
+                    <span className="booking-event-photo">
+                      <span className="booking-event-placeholder">Dress</span>
+                      {event.dressImage && (
+                        <Image
+                          src={event.dressImage}
                           alt={dressName}
-                          style={{
-                            width: '100%',
-                            height: '100%',
-                            objectFit: 'cover',
-                            borderRadius: '50%',
-                            border: '2px solid #fff',
-                            boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
-                          }}
+                          fill
+                          sizes="42px"
+                          className="booking-event-image"
                           onError={(e) => {
-                            const target = e.target as HTMLImageElement;
-                            target.style.display = 'none';
-                            const parent = target.parentElement;
-                            if (parent) {
-                              parent.innerHTML = `
-                                <div style="width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background-color: #b87570; color: white; font-size: 0.6rem; padding: 4px; border-radius: 50%; text-align: center; word-break: break-word;">
-                                  ${dressName.substring(0, 10)}
-                                </div>
-                              `;
-                            }
+                            e.currentTarget.style.display = 'none';
                           }}
                         />
-                        {isCanceled && (
-                          <div className="absolute inset-0 bg-red-500/50 flex items-center justify-center rounded-full">
-                            <span className="text-xs font-bold text-white bg-red-500 px-2 py-1 rounded-full">✕</span>
-                          </div>
-                        )}
-                        {isCompleted && (
-                          <div className="absolute inset-0 bg-emerald-500/50 flex items-center justify-center rounded-full">
-                            <span className="text-xs font-bold text-white bg-emerald-500 px-2 py-1 rounded-full">✓</span>
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      <div className={`w-full h-full flex items-center justify-center text-xs p-1 rounded-full ${isCanceled ? 'bg-red-500/70' : isCompleted ? 'bg-emerald-500/70' : 'bg-[#b87570]'} text-white font-medium`} style={{ borderRadius: '50%' }}>
-                        {dressName.substring(0, 10)}
-                      </div>
-                    )}
+                      )}
+                    </span>
+                    <span className="booking-event-info">
+                      <span className="booking-event-dress">{dressName}</span>
+                      <span className="booking-event-meta">
+                        <span className="booking-event-customer">{customerName}</span>
+                        <span className={`booking-event-status ${isCanceled ? 'text-rose-700' : showGreenCheck ? 'text-emerald-700' : 'text-amber-700'}`}>
+                          {showGreenCheck && !isCanceled ? '✓ ' : ''}{paymentStatus}
+                        </span>
+                      </span>
+                    </span>
                   </div>
                 );
               },
               eventWrapper: (props: React.HTMLAttributes<HTMLDivElement> & { children?: React.ReactNode }) => {
-                return (
-                  <div 
-                    {...props}
-                    style={{ 
-                      ...props.style, 
-                      padding: 0, 
-                      margin: '2px',
-                      position: 'relative',
-                      display: 'inline-block',
-                      verticalAlign: 'top'
-                    }}
-                  />
-                );
+                return <div {...props} />;
               }
             }}
           />
