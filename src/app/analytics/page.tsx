@@ -56,6 +56,7 @@ function AnalyticsPage() {
   const [data, setData] = useState<AnalyticsDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [activeVisitorDate, setActiveVisitorDate] = useState<string | null>(null);
   const [dressQuery, setDressQuery] = useState('');
   const [activeTab, setActiveTab] = useState<'viewed' | 'clicked'>('viewed');
 
@@ -169,6 +170,7 @@ function AnalyticsPage() {
   }));
 
   const busyHours = (data?.hourlyViews ?? []).filter((row) => row.views > 0);
+  const activeVisitorDay = data?.dailyTrend.find((row) => row.date === activeVisitorDate);
 
   return (
     <div className="space-y-6">
@@ -269,6 +271,57 @@ function AnalyticsPage() {
               </div>
             </ChartCard>
           </div>
+
+          <ChartCard title="New registered visitors" subtitle="Graph par hover ya click karein; naam par click karke visitor ki details dekhein">
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart
+                  data={data?.dailyTrend ?? []}
+                  onMouseMove={(state) => {
+                    if (typeof state?.activeLabel === 'string') setActiveVisitorDate(state.activeLabel);
+                  }}
+                  onClick={(state) => {
+                    if (typeof state?.activeLabel === 'string') setActiveVisitorDate(state.activeLabel);
+                  }}
+                >
+                  <CartesianGrid stroke="#f0e6e0" strokeDasharray="4 4" />
+                  <XAxis dataKey="date" tickFormatter={formatDay} tick={{ fill: '#7a635c', fontSize: 12 }} />
+                  <YAxis allowDecimals={false} tick={{ fill: '#7a635c', fontSize: 12 }} />
+                  <Tooltip labelFormatter={formatDay} />
+                  <Line type="monotone" dataKey="newVisitors" name="New registered visitors" stroke="#d28a2e" strokeWidth={2.5} dot />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+            <div className="mt-4 rounded-xl bg-[#fcf9f6] p-4">
+              {activeVisitorDay ? (
+                <>
+                  <p className="text-sm font-semibold text-[#342b29]">
+                    {formatDay(activeVisitorDay.date)} · {activeVisitorDay.newVisitors} registered visitor{activeVisitorDay.newVisitors === 1 ? '' : 's'}
+                  </p>
+                  {activeVisitorDay.visitors.length ? (
+                    <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      {activeVisitorDay.visitors.map((visitor) => (
+                        <Link
+                          key={visitor.visitorId}
+                          href={`/visitor-profiles/${encodeURIComponent(visitor.visitorId)}`}
+                          className="rounded-lg border border-[#eadfd9] bg-white px-3 py-2 transition-colors hover:border-[#b88b87]"
+                        >
+                          <span className="block font-medium text-[#754b4f]">{visitor.name}</span>
+                          <span className="mt-0.5 block text-xs text-[#7a635c]">
+                            {[visitor.mobile, visitor.city].filter(Boolean).join(' · ')}
+                          </span>
+                        </Link>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="mt-2 text-sm text-[#7a635c]">Is din koi naya visitor register nahi hua.</p>
+                  )}
+                </>
+              ) : (
+                <p className="text-sm text-[#7a635c]">Visitor names dekhne ke liye graph mein kisi din par hover ya click karein.</p>
+              )}
+            </div>
+          </ChartCard>
 
           <section className="rounded-2xl border border-[#eadfd9] bg-white p-5 shadow-sm">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">

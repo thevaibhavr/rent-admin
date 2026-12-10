@@ -175,9 +175,9 @@ export async function GET(request: NextRequest) {
       categoryClickStats,
       activeCategories,
       searchKeywords,
-      visitorProfilesCount,
       visitorProfiles,
       dailyTrendRaw,
+      newVisitorProfilesRaw,
       hourlyViewsRaw,
       topVisitorsRaw,
     ] = await Promise.all([
@@ -307,7 +307,6 @@ export async function GET(request: NextRequest) {
         { $sort: { searches: -1, uniqueVisitors: -1 } },
         { $project: { _id: 0, keyword: '$_id', searches: 1, uniqueVisitors: 1, noResultSearches: 1 } },
       ]),
-      VisitorProfile.countDocuments(dateFilter),
       VisitorProfile.find(dateFilter)
         .select('visitorId name mobile city createdAt')
         .sort({ createdAt: -1 })
@@ -323,6 +322,30 @@ export async function GET(request: NextRequest) {
             },
             count: { $sum: 1 },
             visitors: { $addToSet: '$visitorId' },
+          },
+        },
+      ]),
+      VisitorProfile.aggregate([
+        { $match: dateFilter },
+        { $sort: { name: 1 } },
+        {
+          $group: {
+            _id: {
+              $dateToString: {
+                format: '%Y-%m-%d',
+                date: '$createdAt',
+                timezone: dateRange.timeZone,
+              },
+            },
+            count: { $sum: 1 },
+            visitors: {
+              $push: {
+                visitorId: '$visitorId',
+                name: '$name',
+                mobile: '$mobile',
+                city: '$city',
+              },
+            },
           },
         },
       ]),
@@ -402,6 +425,15 @@ export async function GET(request: NextRequest) {
       if (row._id.type === 'product_click') current.clicks += row.count;
       dailyByDate.set(row._id.date, current);
     }
+    const newVisitorProfiles = newVisitorProfilesRaw as Array<{
+      _id: string;
+      count: number;
+      visitors: Array<{ visitorId: string; name: string; mobile: string; city: string }>;
+    }>;
+    const visitorProfilesCount = newVisitorProfiles.reduce((total, row) => total + row.count, 0);
+    const newVisitorsByDate = new Map(
+      newVisitorProfiles.map((row) => [row._id, row]),
+    );
     const hourlyMap = new Map((hourlyViewsRaw as Array<{ _id: number; views: number }>).map((row) => [row._id, row.views]));
 
     return ok({
@@ -426,6 +458,8 @@ export async function GET(request: NextRequest) {
         views: dailyByDate.get(date)?.views ?? 0,
         clicks: dailyByDate.get(date)?.clicks ?? 0,
         uniqueVisitors: dailyByDate.get(date)?.uniqueVisitors ?? 0,
+        newVisitors: newVisitorsByDate.get(date)?.count ?? 0,
+        visitors: newVisitorsByDate.get(date)?.visitors ?? [],
       })),
       hourlyViews: Array.from({ length: 24 }, (_, hour) => ({ hour, views: hourlyMap.get(hour) ?? 0 })),
       topVisitors: topVisitorsRaw.map((visitor) => {

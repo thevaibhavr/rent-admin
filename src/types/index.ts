@@ -284,6 +284,8 @@ export interface AnalyticsDashboardData {
     views: number;
     clicks: number;
     uniqueVisitors: number;
+    newVisitors: number;
+    visitors: Array<Pick<VisitorProfileRecord, 'visitorId' | 'name' | 'mobile' | 'city'>>;
   }>;
   hourlyViews: Array<{
     hour: number;
