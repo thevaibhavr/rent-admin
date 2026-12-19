@@ -43,6 +43,64 @@ export interface Occasion {
   updatedAt: string;
 }
 
+export interface BusTiming {
+  _id: string;
+  busName: string;
+  dalodaTime: string;
+  destinationTime: string;
+  fromLocation: string;
+  toLocation: string;
+  route: string;
+  contactNumber: string;
+  image: string;
+  note?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ExpenseCategory =
+  | 'market_purchase'
+  | 'repair_maintenance'
+  | 'transport'
+  | 'utilities'
+  | 'packaging'
+  | 'other'
+  | (string & {});
+
+export type ExpensePaymentMethod =
+  | 'cash'
+  | 'upi'
+  | 'bank_transfer'
+  | 'card'
+  | 'other';
+
+export interface Expense {
+  _id: string;
+  title: string;
+  category: ExpenseCategory;
+  amount: number;
+  expenseDate: string;
+  vendor?: string;
+  paymentMethod: ExpensePaymentMethod;
+  paidBy?: string;
+  receiptImage?: string;
+  note?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ExpensesResponse {
+  success: boolean;
+  data: {
+    expenses: Expense[];
+    totalPages: number;
+    currentPage: number;
+    total: number;
+    totalAmount: number;
+    categoryTotals: Array<{ category: ExpenseCategory; amount: number }>;
+  };
+}
+
 export interface CatalogCacheSettings {
   durationMinutes: number;
 }
@@ -490,6 +548,30 @@ export interface CreateOccasionData {
   image?: string;
   status?: 'active' | 'inactive';
   displayOrder?: number;
+}
+
+export interface CreateBusTimingData {
+  busName: string;
+  dalodaTime: string;
+  destinationTime: string;
+  fromLocation: string;
+  toLocation: string;
+  route: string;
+  contactNumber: string;
+  image?: string;
+  note?: string;
+}
+
+export interface CreateExpenseData {
+  title: string;
+  category: ExpenseCategory;
+  amount: number;
+  expenseDate: string;
+  vendor?: string;
+  paymentMethod: ExpensePaymentMethod;
+  paidBy?: string;
+  receiptImage?: string;
+  note?: string;
 }
 
 export interface CreateProductData {

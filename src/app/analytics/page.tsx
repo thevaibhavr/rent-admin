@@ -508,7 +508,7 @@ function ViewersHover({
             <p className="text-sm font-semibold text-[#342b29]">In logon ne ye dress dekhi</p>
             <p className="text-xs text-[#7a635c]">{count} unique · {unknownCount} Unknown</p>
           </div>
-          <ul className="max-h-72 overflow-y-auto p-2">
+          <ul className="max-h-48 overflow-y-auto p-2">
             {viewers.map((viewer) => (
               <li key={viewer.visitorId} className="rounded-xl px-3 py-2 hover:bg-[#fcf9f6]">
                 <div className="flex items-start justify-between gap-3">

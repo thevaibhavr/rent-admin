@@ -5,6 +5,9 @@ import {
   User,
   Category,
   Occasion,
+  BusTiming,
+  Expense,
+  ExpensesResponse,
   CatalogCacheSettings,
   Product,
   Order,
@@ -13,6 +16,8 @@ import {
   AuthResponse,
   CreateCategoryData,
   CreateOccasionData,
+  CreateBusTimingData,
+  CreateExpenseData,
   CreateProductData,
   CreateMerchantData,
   Merchant,
@@ -297,6 +302,80 @@ class ApiService {
 
   async deleteOccasion(id: string): Promise<void> {
     await this.api.delete(`/occasions/${id}`);
+  }
+
+  // Bus timings endpoints
+  async getBusTimings(page = 1, limit = 10, search?: string): Promise<PaginatedResponse<BusTiming>> {
+    const params = new URLSearchParams({
+      page: page.toString(),
+      limit: limit.toString(),
+    });
+    if (search) params.append('search', search);
+    const response: AxiosResponse<PaginatedResponse<BusTiming>> =
+      await this.api.get(`/bus-timings?${params}`);
+    return response.data;
+  }
+
+  async getBusTiming(id: string): Promise<BusTiming> {
+    const response: AxiosResponse<ApiResponse<{ busTiming: BusTiming }>> =
+      await this.api.get(`/bus-timings/${id}`);
+    return response.data.data!.busTiming;
+  }
+
+  async createBusTiming(data: CreateBusTimingData): Promise<BusTiming> {
+    const response: AxiosResponse<ApiResponse<{ busTiming: BusTiming }>> =
+      await this.api.post('/bus-timings', data);
+    return response.data.data!.busTiming;
+  }
+
+  async updateBusTiming(id: string, data: Partial<CreateBusTimingData>): Promise<BusTiming> {
+    const response: AxiosResponse<ApiResponse<{ busTiming: BusTiming }>> =
+      await this.api.put(`/bus-timings/${id}`, data);
+    return response.data.data!.busTiming;
+  }
+
+  async deleteBusTiming(id: string): Promise<void> {
+    await this.api.delete(`/bus-timings/${id}`);
+  }
+
+  // Rent The Moment expenses endpoints
+  async getExpenses(
+    page = 1,
+    limit = 10,
+    filters?: { search?: string; category?: string; paymentMethod?: string },
+  ): Promise<ExpensesResponse> {
+    const params = new URLSearchParams({
+      page: page.toString(),
+      limit: limit.toString(),
+    });
+    if (filters?.search) params.append('search', filters.search);
+    if (filters?.category) params.append('category', filters.category);
+    if (filters?.paymentMethod) params.append('paymentMethod', filters.paymentMethod);
+    const response: AxiosResponse<ExpensesResponse> =
+      await this.api.get(`/expenses?${params}`);
+    return response.data;
+  }
+
+  async getExpense(id: string): Promise<Expense> {
+    const response: AxiosResponse<ApiResponse<{ expense: Expense }>> =
+      await this.api.get(`/expenses/${id}`);
+    return response.data.data!.expense;
+  }
+
+  async createExpense(data: CreateExpenseData): Promise<Expense> {
+    const response: AxiosResponse<ApiResponse<{ expense: Expense }>> =
+      await this.api.post('/expenses', data);
+    return response.data.data!.expense;
+  }
+
+  async updateExpense(id: string, data: Partial<CreateExpenseData>): Promise<Expense> {
+    const response: AxiosResponse<ApiResponse<{ expense: Expense }>> =
+      await this.api.put(`/expenses/${id}`, data);
+    return response.data.data!.expense;
+  }
+
+  async deleteExpense(id: string): Promise<void> {
+    await this.api.delete(`/expenses/${id}`);
   }
 
   // Merchants endpoints

@@ -20,7 +20,9 @@ import {
   UserCircleIcon,
   UserPlusIcon,
   FireIcon,
-  ArrowRightOnRectangleIcon
+  ArrowRightOnRectangleIcon,
+  TruckIcon,
+  BanknotesIcon,
 } from '@heroicons/react/24/outline';
 import { useAuth } from '@/contexts/AuthContext';
 
@@ -40,6 +42,7 @@ const clothsNavigationGroups = [
       { name: 'Categories', href: '/categories', icon: TagIcon },
       { name: 'Occasions', href: '/occasions', icon: SparklesIcon },
       { name: 'Merchants', href: '/merchants', icon: BuildingStorefrontIcon },
+      { name: 'Bus Timings', href: '/bus-timings', icon: TruckIcon },
       { name: 'Highlighted', href: '/highlighted', icon: StarIcon },
     ],
   },
@@ -55,6 +58,7 @@ const clothsNavigationGroups = [
   {
     name: 'Operations',
     items: [
+      { name: 'Rent The Moment Expenses', href: '/expenses', icon: BanknotesIcon },
       { name: 'Orders', href: '/orders', icon: ShoppingCartIcon },
       {
         name: 'Bookings',

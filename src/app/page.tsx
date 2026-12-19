@@ -18,7 +18,6 @@ import {
   IndianRupee,
   CalendarCheck,
   Users,
-  ShieldCheck,
   Wallet,
   Filter,
   RotateCw,
@@ -367,10 +366,9 @@ function DashboardPage() {
 
   const open = (state: DrawerState) => setDrawer(state);
   const openers = {
-    received: () => open({ metric: 'received', title: 'Total paisa aaya', subtitle: 'Booking amount + advance + baaki payment (security shamil nahi)', tone: 'text-emerald-600' }),
+    received: () => open({ metric: 'received', title: 'Total paisa aaya', subtitle: 'Booking amount + advance + baaki payment', tone: 'text-emerald-600' }),
     revenue: () => open({ metric: 'revenue', title: 'Booking value', subtitle: 'Sab dresses ka final price (discount ke baad)', tone: 'text-[#633b3b]' }),
     pending: () => open({ metric: 'pending', title: 'Baaki payment', subtitle: 'Final price − jo paisa mil chuka hai', tone: 'text-amber-600' }),
-    security: () => open({ metric: 'security', title: 'Security deposit', subtitle: 'Wapas karne wali deposit — kamai nahi hai', tone: 'text-sky-600' }),
     expense: (label?: string, title = 'Operational expense') =>
       open({ metric: 'expense', title, subtitle: 'Transport, dry clean, repair aur aur kharche', tone: 'text-red-600', label }),
   };
@@ -388,6 +386,7 @@ function DashboardPage() {
 
   const totalBookings = stats.totalBookings || 0;
   const totalCustomers = stats.customerTotalCustomers || stats.totalCustomers || 0;
+  const registeredVisitors = stats.totalVisitors || 0;
   const collectionRate = finance.revenue ? Math.min(100, Math.round((finance.received / finance.revenue) * 100)) : 0;
 
   const hour = new Date().getHours();
@@ -422,9 +421,9 @@ function DashboardPage() {
               <button type="button" onClick={() => openers.expense()} className="rounded-full bg-red-400/15 px-3.5 py-1.5 text-sm text-red-100 ring-1 ring-red-300/20 hover:bg-red-400/25">
                 Kharcha <b className="ml-1 text-white">{inr(finance.expense)}</b>
               </button>
-              <button type="button" onClick={openers.security} className="rounded-full bg-sky-400/15 px-3.5 py-1.5 text-sm text-sky-100 ring-1 ring-sky-300/20 hover:bg-sky-400/25">
-                Security <b className="ml-1 text-white">{inr(finance.security)}</b>
-              </button>
+              <Link href="/visitor-profiles" className="rounded-full bg-sky-400/15 px-3.5 py-1.5 text-sm text-sky-100 ring-1 ring-sky-300/20 hover:bg-sky-400/25">
+                Registered Visitors <b className="ml-1 text-white">{num(registeredVisitors)}</b>
+              </Link>
             </div>
           </div>
           <div className="flex flex-wrap gap-3">
@@ -544,16 +543,25 @@ function DashboardPage() {
           chip="bg-rose-50 text-[#b87570]"
           onClick={openers.revenue}
         />
-        <MoneyCard
-          title="Security Deposits"
-          value={inr(finance.security)}
-          hint="Refundable — kamai me nahi judti"
-          icon={ShieldCheck}
-          accent="from-sky-400 to-sky-200"
-          chip="bg-sky-50 text-sky-600"
-          valueClass="text-sky-700"
-          onClick={openers.security}
-        />
+        <Link
+          href="/visitor-profiles"
+          className="group relative block overflow-hidden rounded-2xl border border-gray-100 bg-white p-5 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-gray-200/60"
+        >
+          <span className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-sky-400 to-sky-200" />
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">Registered Visitors</p>
+              <p className="mt-2 text-2xl font-bold text-sky-700">{num(registeredVisitors)}</p>
+              <p className="mt-1 text-xs text-gray-500">Total signup visitors</p>
+            </div>
+            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-sky-50 text-sky-600">
+              <Users className="h-5 w-5" />
+            </span>
+          </div>
+          <span className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-[#b87570]">
+            Visitor details dekhein <ChevronRight className="h-3.5 w-3.5" />
+          </span>
+        </Link>
         <Link
           href="/bookings/view"
           className="group relative block overflow-hidden rounded-2xl border border-gray-100 bg-white p-5 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-gray-200/60"
