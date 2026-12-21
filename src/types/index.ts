@@ -103,6 +103,8 @@ export interface ExpensesResponse {
 
 export interface CatalogCacheSettings {
   durationMinutes: number;
+  indexingMode: 'random' | 'manual';
+  manualProductIds: string[];
 }
 
 export interface Merchant {

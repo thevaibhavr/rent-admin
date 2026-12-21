@@ -259,9 +259,13 @@ class ApiService {
     return response.data.data!;
   }
 
-  async updateCatalogCacheSettings(durationMinutes: number): Promise<CatalogCacheSettings> {
+  async updateCatalogCacheSettings(
+    durationMinutes: number,
+    indexingMode: 'random' | 'manual' = 'random',
+    manualProductIds: string[] = [],
+  ): Promise<CatalogCacheSettings> {
     const response: AxiosResponse<ApiResponse<CatalogCacheSettings>> =
-      await this.api.put('/settings/catalog-cache', { durationMinutes });
+      await this.api.put('/settings/catalog-cache', { durationMinutes, indexingMode, manualProductIds });
     return response.data.data!;
   }
 

@@ -3,6 +3,8 @@ import mongoose, { Document, Model, Schema } from 'mongoose';
 export interface ICatalogCacheSetting extends Document {
   key: string;
   durationMinutes: number;
+  indexingMode: 'random' | 'manual';
+  manualProductIds: string[];
   revision: number;
   createdAt: Date;
   updatedAt: Date;
@@ -21,6 +23,16 @@ const catalogCacheSettingSchema = new Schema<ICatalogCacheSetting>({
     default: 360,
     min: 1,
     max: 10080,
+  },
+  indexingMode: {
+    type: String,
+    enum: ['random', 'manual'],
+    required: true,
+    default: 'random',
+  },
+  manualProductIds: {
+    type: [String],
+    default: [],
   },
   revision: {
     type: Number,

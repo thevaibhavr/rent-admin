@@ -19,11 +19,13 @@ export async function GET(request: NextRequest) {
   try {
     await connectDB();
     const setting = await CatalogCacheSetting.findOne({ key: SETTING_KEY })
-      .select('durationMinutes')
+      .select('durationMinutes indexingMode manualProductIds')
       .lean();
 
     return ok({
       durationMinutes: setting?.durationMinutes ?? DEFAULT_DURATION_MINUTES,
+      indexingMode: setting?.indexingMode ?? 'random',
+      manualProductIds: setting?.manualProductIds ?? [],
     });
   } catch (error) {
     return serverError(error, 'Unable to load catalog cache settings');
@@ -43,6 +45,8 @@ export async function PUT(request: NextRequest) {
     }
 
     const durationMinutes = body.durationMinutes;
+    const indexingMode = 'indexingMode' in body ? body.indexingMode : 'random';
+    const manualProductIds = 'manualProductIds' in body ? body.manualProductIds : [];
     if (
       typeof durationMinutes !== 'number' ||
       !Number.isInteger(durationMinutes) ||
@@ -51,12 +55,25 @@ export async function PUT(request: NextRequest) {
     ) {
       return fail(`Cache duration must be a whole number between 1 and ${MAX_DURATION_MINUTES} minutes`, 400);
     }
+    if (indexingMode !== 'random' && indexingMode !== 'manual') {
+      return fail('Indexing mode must be random or manual', 400);
+    }
+    if (
+      !Array.isArray(manualProductIds) ||
+      manualProductIds.some((id) => typeof id !== 'string')
+    ) {
+      return fail('Manual product IDs must be an array of strings', 400);
+    }
 
     await connectDB();
     const setting = await CatalogCacheSetting.findOneAndUpdate(
       { key: SETTING_KEY },
       {
-        $set: { durationMinutes },
+        $set: {
+          durationMinutes,
+          indexingMode,
+          manualProductIds: [...new Set(manualProductIds)],
+        },
         $inc: { revision: 1 },
       },
       {
@@ -65,13 +82,17 @@ export async function PUT(request: NextRequest) {
         runValidators: true,
         setDefaultsOnInsert: false,
       },
-    ).select('durationMinutes');
+    ).select('durationMinutes indexingMode manualProductIds');
 
     if (!setting) {
       return serverError(new Error('Cache settings were not returned after saving'), 'Unable to save catalog cache settings');
     }
 
-    return ok({ durationMinutes: setting.durationMinutes }, 200, 'Catalog cache settings saved');
+    return ok({
+      durationMinutes: setting.durationMinutes,
+      indexingMode: setting.indexingMode,
+      manualProductIds: setting.manualProductIds,
+    }, 200, 'Catalog cache settings saved');
   } catch (error) {
     return serverError(error, 'Unable to save catalog cache settings');
   }

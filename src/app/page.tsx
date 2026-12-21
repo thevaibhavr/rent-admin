@@ -583,42 +583,7 @@ function DashboardPage() {
         </Link>
       </div>
 
-      {/* Where the money comes from / goes */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <Card title="Paisa kaise aaya" subtitle="Total received ka hisaab — kisi par click karein">
-          <div className="space-y-1">
-            <AmountRow label="Booking amount" value={finance.bookingAmount} icon={Wallet} tone="text-indigo-600" onClick={openers.received} />
-            <AmountRow label="Advance" value={finance.advance} icon={Layers} tone="text-violet-600" onClick={openers.received} />
-            <AmountRow label="Baaki payment (balance)" value={finance.balance} icon={Banknote} tone="text-emerald-600" onClick={openers.received} />
-          </div>
-          <div className="mt-3 flex items-center justify-between rounded-xl bg-emerald-50 px-4 py-3">
-            <span className="text-sm font-medium text-emerald-800">Total received</span>
-            <span className="text-lg font-bold text-emerald-700">{inr(finance.received)}</span>
-          </div>
-          <div className="mt-4">
-            <div className="mb-1.5 flex items-center justify-between text-xs text-gray-500">
-              <span>Booking value me se mila</span>
-              <span className="font-semibold text-gray-700">{collectionRate}%</span>
-            </div>
-            <div className="h-2 overflow-hidden rounded-full bg-gray-100">
-              <div className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-300" style={{ width: `${collectionRate}%` }} />
-            </div>
-          </div>
-        </Card>
-
-        <Card title="Operational expense" subtitle="Kharcha kahan hua — kisi par click karein">
-          <div className="space-y-1">
-            <AmountRow label="Transport" value={finance.transport} icon={Truck} tone="text-red-500" negative onClick={() => openers.expense('Transport', 'Transport kharcha')} />
-            <AmountRow label="Dry cleaning" value={finance.dryCleaning} icon={Droplets} tone="text-red-500" negative onClick={() => openers.expense('Dry clean', 'Dry clean kharcha')} />
-            <AmountRow label="Repair" value={finance.repair} icon={Wrench} tone="text-red-500" negative onClick={() => openers.expense('Repair', 'Repair kharcha')} />
-            <AmountRow label="Aur kharche" value={finance.extra} icon={Receipt} tone="text-red-500" negative onClick={() => openers.expense('Aur kharcha', 'Aur kharche')} />
-          </div>
-          <div className="mt-3 flex items-center justify-between rounded-xl bg-red-50 px-4 py-3">
-            <span className="text-sm font-medium text-red-800">Total operational expense</span>
-            <span className="text-lg font-bold text-red-600">{inr(finance.expense)}</span>
-          </div>
-        </Card>
-      </div>
+   
 
       {/* Trend + status */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
@@ -668,35 +633,7 @@ function DashboardPage() {
           </div>
         </Card>
 
-        <Card title="Bookings ki status" subtitle={`${num(totalBookings)} bookings`}>
-          {statusTotal ? (
-            <>
-              <ResponsiveContainer width="100%" height={200}>
-                <PieChart>
-                  <Pie data={bookingStatusData} cx="50%" cy="50%" innerRadius={55} outerRadius={82} paddingAngle={3} dataKey="value" stroke="none">
-                    {bookingStatusData.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={entry.color} />
-                    ))}
-                  </Pie>
-                  <Tooltip contentStyle={{ borderRadius: 12, border: '1px solid #f1f5f9', fontSize: 12 }} formatter={(value, name) => [num(Number(value)), name]} />
-                </PieChart>
-              </ResponsiveContainer>
-              <div className="mt-2 space-y-2">
-                {bookingStatusData.map((status) => (
-                  <div key={status.name} className="flex items-center justify-between text-sm">
-                    <span className="flex items-center gap-2 text-gray-600">
-                      <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: status.color }} />
-                      {status.name}
-                    </span>
-                    <span className="font-semibold text-gray-900">{num(status.value)}</span>
-                  </div>
-                ))}
-              </div>
-            </>
-          ) : (
-            <div className="flex h-[260px] items-center justify-center text-sm text-gray-400">Is period me koi booking nahi</div>
-          )}
-        </Card>
+      
       </div>
 
       {/* Recent bookings & top customers */}
